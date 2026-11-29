@@ -82,6 +82,10 @@ const UNCERTIFIED: [&str; 3] = ["net-unavailable", "regions-unavailable", "no-ce
 
 /// Run `main` of `program` through its checked normal form under `fuel`.
 pub fn route(program: &mir::Program, fuel: u64) -> Route {
+    route_with_workers(program, fuel, 1)
+}
+
+pub fn route_with_workers(program: &mir::Program, fuel: u64, workers: usize) -> Route {
     let Ok(net) = Net::encode(program, Limits::default()) else {
         return Route::Fallback("net-unavailable");
     };
@@ -141,8 +145,16 @@ pub fn route(program: &mir::Program, fuel: u64) -> Route {
         .unwrap_or(0)
         .max(1);
     let budget = fuel / ticks;
-    let Ok(outcome) = exec::run_bounded(&net, &proof, &form, "main", &[], Mutation::None, budget)
-    else {
+    let Ok(outcome) = exec::run_bounded_with_workers(
+        &net,
+        &proof,
+        &form,
+        "main",
+        &[],
+        Mutation::None,
+        budget,
+        workers,
+    ) else {
         return Route::Fallback("executor-refused");
     };
     let receipt = outcome.receipt;

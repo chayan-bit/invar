@@ -162,14 +162,6 @@ pub(super) fn flush(frame: &mut Frame) -> Result<(), Stop> {
     }
 }
 
-fn zero(elems: &Elems) -> Val {
-    match elems {
-        Elems::I32(_) => Val::I32(0),
-        Elems::U32(_) => Val::U32(0),
-        Elems::F32(_) => Val::F32(crate::numeric_contract::F32Bits::from_bits(0)),
-    }
-}
-
 /// `target[index]` as this lane sees it.
 pub(super) fn read(
     machine: &Machine<'_>,
@@ -207,7 +199,7 @@ pub(super) fn read(
         Some(Model::WriteOnly) => Err(Stop::violation("read of a write-only array")),
         Some(Model::Combine { table }) => match lane.phase {
             Phase::Symbolic => Ok(Val::poison()),
-            Phase::Contribute => Ok(zero(&target.borrow())),
+            Phase::Contribute => Ok(target.borrow().zero()),
             Phase::Replay => match table
                 .as_ref()
                 .and_then(|t| t.before(lane.position, index, wrong))
@@ -329,7 +321,7 @@ fn plan<'b>(
     }
 }
 
-fn check_entry(frame: &Frame, guard: &Guard, law: Option<&Rep>) -> Result<(), Stop> {
+pub(super) fn check_entry_pub(frame: &Frame, guard: &Guard, law: Option<&Rep>) -> Result<(), Stop> {
     let int = |name: &str| frame.get(name).map(|v| v.int());
     let ok = match guard {
         Guard::ReducedSeed(name) => rep::reduced(law, int(name)?),
@@ -459,11 +451,14 @@ fn law_path(
     node: &LoopNode,
     pending: Option<&Pending>,
 ) -> Result<(), Stop> {
+    if let Some(r) = super::fast_lanes::try_run(machine, frame, inner, form, node, pending) {
+        return r;
+    }
     let plan = plan(machine, frame, inner, node)?;
     if machine.guards_on() {
         for certificate in &form.certificates {
             for guard in &certificate.guards {
-                check_entry(frame, guard, certificate.rep.as_ref())?;
+                check_entry_pub(frame, guard, certificate.rep.as_ref())?;
             }
         }
     }

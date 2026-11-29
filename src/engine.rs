@@ -322,7 +322,7 @@ fn run_cpu(
     // An invalid worker count reaches `run_source`, which rejects it.
     let route = ((1..=crate::schedule::MAX_WORKERS).contains(&workers)
         && crate::schedule::serial_only(source, program))
-    .then(|| normal_form::route(program, fuel));
+    .then(|| normal_form::route_with_workers(program, fuel, workers));
     let route = match route {
         Some(normal_form::Route::Routed(routed)) => {
             let receipt = routed.document();
