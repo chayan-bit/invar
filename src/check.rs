@@ -479,9 +479,8 @@ use literals::{flexible_float, literal_type, split_literal};
 use result::synthesize_results;
 pub(crate) use units::{angle_call, is_frame_helper, scale_call};
 
-pub(crate) fn system_unit_supported(name: &str) -> bool {
-    unit_math::Unit::parse(name).is_some()
-}
+#[cfg(feature = "system")]
+pub(crate) use unit_math::system_unit_supported;
 
 impl Checker {
     fn function(&mut self, function: &Function) -> Result<(), FrontError> {

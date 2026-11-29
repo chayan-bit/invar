@@ -224,6 +224,11 @@ impl Unit {
     }
 }
 
+#[cfg(feature = "system")]
+pub(crate) fn system_unit_supported(name: &str) -> bool {
+    Unit::parse(name).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
