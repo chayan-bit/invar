@@ -1,0 +1,11 @@
+fn main() -> i32 {
+    let xs: Array<i32> = filled_i32(1048576u32, 1);
+    var best = 0 - 2147483647;
+    var cur = 0;
+    for i in 0u32 .. len(xs) {
+        cur = cur + xs[i];
+        if cur < 0 { cur = 0; }
+        if cur > best { best = cur; }
+    }
+    return best;
+}
