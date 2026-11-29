@@ -188,6 +188,33 @@ fn llvm_ir_debug(
                 )
             })
             .collect::<HashMap<_, _>>();
+        let mut fast_array_locals = HashMap::new();
+        let mut array_ref_local = HashMap::new();
+        if !exporting {
+            for (slot, name) in function.declaration_order.iter().enumerate() {
+                if let Some(tag) = function.locals.get(name).and_then(|l| fast_ir::fast_tag(&l.ty)) {
+                    fast_array_locals.insert(slot, tag);
+                }
+            }
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    if let (
+                        Operation::ArrayRef { name, .. },
+                        Some((vid, _)),
+                    ) = (&inst.kind, &inst.output)
+                        && let Some(&slot) = locals.get(name.as_str())
+                        && let Some(&tag) = fast_array_locals.get(&slot)
+                    {
+                        array_ref_local.insert(*vid, (slot, tag));
+                    }
+                }
+            }
+        }
+        let hoisted_loops = if !exporting && debug.is_none() {
+            fast_loop::find_hoisted_loops(function)
+        } else {
+            HashMap::new()
+        };
         let mut ir = Ir {
             text: String::new(),
             temp: 0,
@@ -203,6 +230,10 @@ fn llvm_ir_debug(
             helper,
             location: String::new(),
             debug_bytes: 0,
+            fast_array_locals,
+            array_ref_local,
+            hoisted_loops,
+            in_fast_loop: None,
         };
         debug_bytes += attachment.len();
         locate(&mut ir, debug.as_mut(), scope, function.span);
@@ -260,9 +291,22 @@ fn llvm_ir_debug(
             ir.debug_bytes += records.len();
             ir.text.push_str(&records);
         }
+        if !exporting {
+            let mut cached: Vec<usize> = ir.fast_array_locals.keys().copied().collect();
+            cached.sort_unstable();
+            for slot in cached {
+                ir.line(format!("%fp{slot} = alloca ptr"));
+                ir.line(format!("store ptr null, ptr %fp{slot}"));
+                ir.line(format!("%fl{slot} = alloca i64"));
+                ir.line(format!("store i64 0, ptr %fl{slot}"));
+            }
+        }
         for (param_id, param) in function.params.iter().enumerate() {
             let slot = ir.local(&param.name)?;
             ir.line(format!("store i64 %a{param_id}, ptr %s{slot}"));
+            if let Some(&tag) = ir.fast_array_locals.get(&slot) {
+                fast_loop::emit_cache_slot(&mut ir, slot, &format!("%a{param_id}"), tag);
+            }
         }
         ir.line(format!("br label %b{}", function.entry));
         for (block_id, block) in function.blocks.iter().enumerate() {
@@ -301,6 +345,7 @@ fn llvm_ir_debug(
                 )?;
                 if !exporting && matches!(instruction.kind, Operation::Call { .. }) {
                     fast_ir::emit_reload_steps_from_global(&mut ir);
+                    fast_loop::emit_resync_all_slots(&mut ir);
                 }
             }
             if !exporting && pending_ticks > 0 {
@@ -314,7 +359,57 @@ fn llvm_ir_debug(
             | Terminator::Branch { span, .. }
             | Terminator::Return { span, .. }) = end;
             locate(&mut ir, debug.as_mut(), scope, *span);
-            ir.terminator(function, end)?;
+            fast_loop::emit_terminator(&mut ir, function, end, block_id)?;
+        }
+        let mut loop_heads: Vec<mir::BlockId> = ir.hoisted_loops.keys().copied().collect();
+        loop_heads.sort_unstable();
+        for head in loop_heads {
+            let mut bids: Vec<mir::BlockId> = ir.hoisted_loops[&head].blocks.iter().copied().collect();
+            bids.sort_unstable();
+            ir.in_fast_loop = Some(head);
+            for bid in bids {
+                let block = &function.blocks[bid];
+                ir.label(format!("fl_{head}_b{bid}"));
+                let mut pending_ticks = 0u64;
+                for instruction in &block.instructions {
+                    if matches!(instruction.kind, Operation::Tick) {
+                        pending_ticks += 1;
+                        continue;
+                    }
+                    if pending_ticks > 0 && !fast_ir::is_pure_no_trap(&instruction.kind) {
+                        fast_loop::emit_ticks_unchecked(&mut ir, pending_ticks);
+                        pending_ticks = 0;
+                    }
+                    let sync_host = !fast_ir::is_pure_no_trap(&instruction.kind)
+                        && !matches!(
+                            instruction.kind,
+                            Operation::Binary { .. }
+                                | Operation::Unary { .. }
+                                | Operation::Index { .. }
+                                | Operation::StoreIndex { .. }
+                                | Operation::Length(_)
+                                | Operation::ForNext(_)
+                        );
+                    if sync_host {
+                        fast_ir::emit_flush_steps_to_global(&mut ir);
+                    }
+                    ir.operation(
+                        function,
+                        &instruction.kind,
+                        instruction.output.as_ref().map(|(id, ty)| (*id, ty)),
+                        instruction.span,
+                    )?;
+                }
+                if pending_ticks > 0 {
+                    fast_loop::emit_ticks_unchecked(&mut ir, pending_ticks);
+                }
+                let end = block
+                    .end
+                    .as_ref()
+                    .ok_or_else(|| error("verified MIR terminator missing"))?;
+                fast_loop::emit_terminator(&mut ir, function, end, bid)?;
+            }
+            ir.in_fast_loop = None;
         }
         output.push_str(&ir.text);
         debug_bytes += ir.debug_bytes;
