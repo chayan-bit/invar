@@ -196,6 +196,9 @@ impl Ir<'_> {
                 let value = self.tmp();
                 self.line(format!("{value} = load i64, ptr %s{slot}"));
                 self.line(format!("store i64 0, ptr %s{slot}"));
+                if self.fast_array_locals.contains_key(&slot) {
+                    fast_loop::emit_clear_slot(self, slot);
+                }
                 result = Some(value);
             }
             Operation::MoveField { name, index } => {
@@ -474,15 +477,13 @@ impl Ir<'_> {
                 result = Some(self.load(id));
             }
             Operation::Index { array, index } => {
-                let array = self.load(*array);
-                let index = self.load(*index);
-                result = Some(fast_ir::emit_index_inline(
-                    self,
-                    &array,
-                    &index,
-                    output.map(|(_, ty)| ty),
-                    at,
-                )?);
+                let arr_val = self.load(*array);
+                let idx_val = self.load(*index);
+                result = Some(if let Some(&(slot, tag)) = self.array_ref_local.get(array) {
+                    fast_loop::emit_index_cached(self, slot, tag, &arr_val, &idx_val, at)?
+                } else {
+                    fast_ir::emit_index_inline(self, &arr_val, &idx_val, output.map(|(_, ty)| ty), at)?
+                });
             }
             Operation::Length(name) if self.exporting => {
                 let slot = self.local(name)?;
@@ -500,8 +501,11 @@ impl Ir<'_> {
                 let slot = self.local(name)?;
                 let handle = self.tmp();
                 self.line(format!("{handle} = load i64, ptr %s{slot}"));
-                let local_ty = function.locals.get(name).map(|l| &l.ty);
-                result = Some(fast_ir::emit_length_inline(self, &handle, local_ty));
+                result = Some(if self.fast_array_locals.contains_key(&slot) {
+                    fast_loop::emit_length_cached(self, slot, &handle)
+                } else {
+                    fast_ir::emit_length_inline(self, &handle, function.locals.get(name).map(|l| &l.ty))
+                });
             }
             Operation::Call { name, args } => {
                 let arg_types = args.iter().map(|id| self.value_types.get(id).cloned()).collect::<Vec<_>>();
@@ -696,14 +700,20 @@ impl Ir<'_> {
             }
             Operation::Bind { name, value } => {
                 let slot = self.local(name)?;
-                let value = self.load(*value);
-                self.line(format!("store i64 {value}, ptr %s{slot}"));
+                let val = self.load(*value);
+                self.line(format!("store i64 {val}, ptr %s{slot}"));
+                if let Some(&tag) = self.fast_array_locals.get(&slot) {
+                    fast_loop::emit_cache_slot(self, slot, &val, tag);
+                }
             }
             Operation::Store { name, value } => {
                 let new = self.load(*value);
                 self.cleanup(function, name)?;
                 let slot = self.local(name)?;
                 self.line(format!("store i64 {new}, ptr %s{slot}"));
+                if let Some(&tag) = self.fast_array_locals.get(&slot) {
+                    fast_loop::emit_cache_slot(self, slot, &new, tag);
+                }
             }
             Operation::StoreIndex { name, index, value } => {
                 let slot = self.local(name)?;
@@ -718,21 +728,28 @@ impl Ir<'_> {
                         "{status} = call i32 @invar_array_store_v1(i64 {handle}, i64 {index}, i64 {value}, i32 {start}, i32 {end})"
                     ));
                     self.propagate_status(&status);
+                } else if let Some(&tag) = self.fast_array_locals.get(&slot) {
+                    fast_loop::emit_store_index_cached(self, slot, tag, &handle, &index, &value, at)?;
                 } else {
-                    let local_ty = function.locals.get(name).map(|l| &l.ty);
-                    fast_ir::emit_store_index_inline(self, &handle, &index, &value, local_ty, at)?;
+                    fast_ir::emit_store_index_inline(self, &handle, &index, &value, function.locals.get(name).map(|l| &l.ty), at)?;
                 }
             }
             Operation::Drop(names) => {
                 for name in names {
                     self.cleanup(function, name)?;
+                    if let Ok(slot) = self.local(name) && self.fast_array_locals.contains_key(&slot) {
+                        fast_loop::emit_clear_slot(self, slot);
+                    }
                 }
             }
             Operation::ForNext(value) => {
                 let input = self.load(*value);
-                let overflow = self.tmp();
-                self.line(format!("{overflow} = icmp eq i64 {input}, 4294967295"));
-                self.tool_if(&overflow, 4);
+                let safe = self.in_fast_loop.and_then(|h| self.hoisted_loops.get(&h)).is_some_and(|lp| lp.induction == *value);
+                if !safe {
+                    let overflow = self.tmp();
+                    self.line(format!("{overflow} = icmp eq i64 {input}, 4294967295"));
+                    self.tool_if(&overflow, 4);
+                }
                 let next = self.tmp();
                 self.line(format!("{next} = add i64 {input}, 1"));
                 result = Some(next);
@@ -746,49 +763,4 @@ impl Ir<'_> {
         Ok(())
     }
 
-    fn terminator(&mut self, function: &Function, term: &Terminator) -> Result<(), String> {
-        match term {
-            Terminator::Goto { target, args, .. } => {
-                let values = args.iter().map(|arg| self.load(*arg)).collect::<Vec<_>>();
-                for ((id, _), value) in function.blocks[*target].params.iter().zip(values) {
-                    self.line(format!("store i64 {value}, ptr %v{id}"));
-                }
-                self.line(format!("br label %b{target}"));
-            }
-            Terminator::Branch {
-                condition, yes, no, ..
-            } => {
-                let value = self.load(*condition);
-                let truth = self.tmp();
-                self.line(format!("{truth} = icmp ne i64 {value}, 0"));
-                self.line(format!("br i1 {truth}, label %b{yes}, label %b{no}"));
-            }
-            Terminator::Return { value, cleanup, .. } => {
-                let result = value
-                    .map(|value| self.load(value))
-                    .unwrap_or_else(|| "0".into());
-                if crate::contraction_source::mir_is_tc(function) {
-                    if self.exporting || function.params.len() != 5 { return Err(error("TC native signature/export is unsupported")); }
-                    self.line(format!("call void @invar_tc_reference_v1(i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 {result})"));
-                }
-                if !self.exporting {
-                    fast_ir::emit_flush_steps_to_global(self);
-                }
-                for name in cleanup {
-                    self.cleanup(function, name)?;
-                }
-                self.line("call void @invar_leave_v1()");
-                if self.exporting {
-                    let pair = self.tmp();
-                    self.line(format!(
-                        "{pair} = insertvalue {{ i32, i64 }} {{ i32 0, i64 0 }}, i64 {result}, 1"
-                    ));
-                    self.line(format!("ret {{ i32, i64 }} {pair}"));
-                } else {
-                    self.line(format!("ret i64 {result}"));
-                }
-            }
-        }
-        Ok(())
-    }
 }

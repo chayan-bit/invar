@@ -1,10 +1,54 @@
 use super::*;
 
+fn run_bounded_parallel<T, R, F>(items: Vec<T>, work: F) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+    F: Fn(T) -> R + Sync,
+{
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().div_ceil(4))
+        .unwrap_or(1)
+        .clamp(1, 3)
+        .min(items.len().max(1));
+    let queue = std::sync::Mutex::new(items.into_iter().enumerate());
+    let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            handles.push(
+                std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, || {
+                        loop {
+                            let next = queue.lock().unwrap().next();
+                            let Some((idx, item)) = next else { break };
+                            let out = work(item);
+                            results.lock().unwrap().push((idx, out));
+                        }
+                    })
+                    .unwrap(),
+            );
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+    });
+    let mut done = results.into_inner().unwrap();
+    done.sort_by_key(|(idx, _)| *idx);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
 #[test]
 fn resume_device_model_matches_cpu_every_epoch_and_oracle() {
-    let mut observed = Vec::new();
-    let mut statuses = BTreeSet::new();
-    for case in CASES {
+    let mut jobs = Vec::new();
+    for ci in 0..CASES.len() {
+        for target in [compiled::Target::Cuda, compiled::Target::Metal] {
+            jobs.push((ci, target));
+        }
+    }
+    let per_job = run_bounded_parallel(jobs, |(ci, target)| {
+        let case = &CASES[ci];
         let l = case.limits();
         let net = lowered(case.source);
         let cpu = emit(&net, case, compiled::Target::Cpu);
@@ -19,41 +63,46 @@ fn resume_device_model_matches_cpu_every_epoch_and_oracle() {
                 }
             })
             .collect();
-        for target in [compiled::Target::Cuda, compiled::Target::Metal] {
-            let dev = emit(&net, case, target);
-            assert_eq!(dev.target(), target);
-            assert!(dev.source().contains("invar_gnet_resume_v3"));
-            let model = build(
-                &format!("{}-{target:?}", case.name),
-                &harness(&cpu, &dev, case.roots, l),
-            );
-            for quantum in [1, 3, 17] {
-                let label = format!("{}-{target:?}-{quantum}", case.name);
-                let run = model.execute(&label, quantum);
-                assert_eq!(run.outputs.len(), case.roots.len(), "{label}");
-                for (lane, root) in case.roots.iter().enumerate() {
-                    let output = &run.outputs[lane];
-                    match &expected[lane] {
-                        Some((header, trace)) => {
-                            assert_eq!(&output[..9], &header[..], "{label} root {lane}");
-                            assert_eq!(&run.traces[lane], trace, "{label} root {lane}");
-                        }
-                        None => {
-                            let (_, status) = case.backend.iter().find(|(r, _)| r == root).unwrap();
-                            assert_eq!(output[0], *status, "{label} root {lane}");
-                        }
+        let dev = emit(&net, case, target);
+        assert_eq!(dev.target(), target);
+        assert!(dev.source().contains("invar_gnet_resume_v3"));
+        let model = build(
+            &format!("{}-{target:?}", case.name),
+            &harness(&cpu, &dev, case.roots, l),
+        );
+        let mut local_obs = Vec::new();
+        let mut local_statuses = BTreeSet::new();
+        for quantum in [1, 3, 17] {
+            let label = format!("{}-{target:?}-{quantum}", case.name);
+            let run = model.execute(&label, quantum);
+            assert_eq!(run.outputs.len(), case.roots.len(), "{label}");
+            for (lane, root) in case.roots.iter().enumerate() {
+                let output = &run.outputs[lane];
+                match &expected[lane] {
+                    Some((header, trace)) => {
+                        assert_eq!(&output[..9], &header[..], "{label} root {lane}");
+                        assert_eq!(&run.traces[lane], trace, "{label} root {lane}");
                     }
-                    statuses.insert(output[0]);
+                    None => {
+                        let (_, status) = case.backend.iter().find(|(r, _)| r == root).unwrap();
+                        assert_eq!(output[0], *status, "{label} root {lane}");
+                    }
                 }
-                // Epochs advance every unfinished root by one quantum: pending
-                // roots never increase, and the final epoch leaves none.
-                assert!(run.pending.windows(2).all(|w| w[1] <= w[0]), "{label}");
-                assert_eq!(run.pending.first(), Some(&(case.roots.len() as u64)));
-                assert_eq!(run.pending.last(), Some(&0));
-                assert_eq!(run.pending.len() as u64, run.epochs + 1);
-                observed.push((label, run.epochs));
+                local_statuses.insert(output[0]);
             }
+            assert!(run.pending.windows(2).all(|w| w[1] <= w[0]), "{label}");
+            assert_eq!(run.pending.first(), Some(&(case.roots.len() as u64)));
+            assert_eq!(run.pending.last(), Some(&0));
+            assert_eq!(run.pending.len() as u64, run.epochs + 1);
+            local_obs.push((label, run.epochs));
         }
+        (local_obs, local_statuses)
+    });
+    let mut observed = Vec::new();
+    let mut statuses = BTreeSet::new();
+    for (obs, sts) in per_job {
+        observed.extend(obs);
+        statuses.extend(sts);
     }
     // Success; overflow, division and index traps; fuel, call-depth,
     // transition, trace and source array-size limits; backend element,
@@ -135,7 +184,18 @@ fn resume_device_model_detects_device_lowering_mutations() {
             TASK,
         ),
     ];
+    let mut jobs = Vec::new();
     for (name, case_index, from, to, code) in mutations {
+        let targets: &[_] = if name == "no-block-offset" {
+            &[compiled::Target::Cuda]
+        } else {
+            &[compiled::Target::Cuda, compiled::Target::Metal]
+        };
+        for &target in targets {
+            jobs.push((name, case_index, from, to, code, target));
+        }
+    }
+    run_bounded_parallel(jobs, |(name, case_index, from, to, code, target)| {
         let case = &CASES[case_index];
         let net = lowered(case.source);
         let cpu = emit(&net, case, compiled::Target::Cpu);
@@ -145,9 +205,6 @@ fn resume_device_model_detects_device_lowering_mutations() {
                 format!("heap+lane*{heap}"),
                 format!("heap+lane*{}", heap - 4),
             ),
-            // Lane 1's first heap write (the live flag at offset 3 on task
-            // start) lands exactly one element past the device heap vector of
-            // LANES*H words plus the 64-word red zone.
             "far-heap-stride" => (
                 format!("heap+lane*{heap}"),
                 format!(
@@ -157,44 +214,32 @@ fn resume_device_model_detects_device_lowering_mutations() {
             ),
             _ => (from.to_owned(), to.to_owned()),
         };
-        let targets: &[_] = if name == "no-block-offset" {
-            &[compiled::Target::Cuda]
+        let dev = emit(&net, case, target);
+        let text = harness(&cpu, &dev, case.roots, case.limits());
+        let o = build(
+            &format!("{name}-{target:?}"),
+            &mutate_device(&text, &from, &to),
+        )
+        .run(3);
+        assert!(!o.timed_out, "{name} {target:?}: {}", o.summary());
+        let exit = if cfg!(windows) && code == ASAN {
+            UBSAN
         } else {
-            &[compiled::Target::Cuda, compiled::Target::Metal]
+            code
         };
-        for &target in targets {
-            let dev = emit(&net, case, target);
-            let text = harness(&cpu, &dev, case.roots, case.limits());
-            let o = build(
-                &format!("{name}-{target:?}"),
-                &mutate_device(&text, &from, &to),
-            )
-            .run(3);
-            assert!(!o.timed_out, "{name} {target:?}: {}", o.summary());
-            // Windows' combined ASan/UBSan runtime keeps one common `exitcode`,
-            // the last parsed (UBSAN_OPTIONS); the classified report below
-            // still names AddressSanitizer.
-            let exit = if cfg!(windows) && code == ASAN {
-                UBSAN
-            } else {
-                code
-            };
-            assert_eq!(o.code, Some(exit), "{name} {target:?}: {}", o.summary());
-            // A sanitizer exit must carry the expected classified report; a
-            // comparison exit must carry none.
-            let want = if code == ASAN {
-                Sanitizer::Address("heap-buffer-overflow".into())
-            } else {
-                Sanitizer::None
-            };
-            assert_eq!(o.sanitizer, want, "{name} {target:?}: {}", o.summary());
-            eprintln!(
-                "mutation {name} {target:?}: exit {code}, sanitizer {:?}, {}",
-                o.sanitizer,
-                o.stdout.lines().last().unwrap_or("")
-            );
-        }
-    }
+        assert_eq!(o.code, Some(exit), "{name} {target:?}: {}", o.summary());
+        let want = if code == ASAN {
+            Sanitizer::Address("heap-buffer-overflow".into())
+        } else {
+            Sanitizer::None
+        };
+        assert_eq!(o.sanitizer, want, "{name} {target:?}: {}", o.summary());
+        eprintln!(
+            "mutation {name} {target:?}: exit {code}, sanitizer {:?}, {}",
+            o.sanitizer,
+            o.stdout.lines().last().unwrap_or("")
+        );
+    });
 }
 
 #[test]

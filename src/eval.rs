@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod error;
+mod fast_for;
 mod value;
 pub use error::{CleanupEvent, EvalError, TrapCategory, annotate_assertion, assertion_message};
 pub(crate) use error::{assertion, checked_angle, checked_scale};

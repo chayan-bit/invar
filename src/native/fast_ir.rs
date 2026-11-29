@@ -17,7 +17,7 @@ pub(super) const FAST_DECLS: &str = "\
 @invar_fast_len_v1 = external global i64\n\
 declare void @invar_fuel_exhausted_v1() cold noreturn\n";
 
-fn fast_tag(ty: &Type) -> Option<u32> {
+pub(super) fn fast_tag(ty: &Type) -> Option<u32> {
     match ty {
         Type::I32 | Type::ArrayI32 => Some(1),
         Type::U32 | Type::F32 | Type::Bool | Type::ArrayU32 | Type::ArrayF32 | Type::ArrayBool => {

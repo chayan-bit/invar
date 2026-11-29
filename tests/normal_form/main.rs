@@ -36,3 +36,4 @@ mod normal_form_residue_seed;
 mod normal_form_run;
 mod path_sum;
 mod pnf_family_admission;
+mod wave2_regressions;

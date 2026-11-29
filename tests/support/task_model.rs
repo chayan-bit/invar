@@ -21,6 +21,8 @@ use invar::{
     },
 };
 
+#[path = "../../test-support/child_deadline.rs"]
+mod child_deadline;
 #[path = "normal_form.rs"]
 pub mod normal_form_support;
 
@@ -183,13 +185,27 @@ fn scratch(name: &str) -> PathBuf {
 
 /// Run `program args` with a wall deadline; return (success, stdout, stderr).
 fn bounded(program: &PathBuf, args: &[PathBuf]) -> (bool, String, String) {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = {
+        let mut attempt = 0u32;
+        loop {
+            match Command::new(program)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(child) => break child,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 16 =>
+                {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("spawn {}: {err}", program.display()),
+            }
+        }
+    };
     let drain = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut text = String::new();
@@ -224,7 +240,7 @@ pub fn build(name: &str, admitted: &Admitted, plan: &Plan, mutation: Mutation) -
     let exe = dir.join("model");
     fs::write(&cpp, &source.text).unwrap();
     let compiler = PathBuf::from(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
-    let args: Vec<PathBuf> = [
+    let flags: Vec<std::ffi::OsString> = [
         "-std=c++17",
         "-O1",
         "-fno-omit-frame-pointer",
@@ -233,11 +249,14 @@ pub fn build(name: &str, admitted: &Admitted, plan: &Plan, mutation: Mutation) -
         "-w",
     ]
     .iter()
-    .map(PathBuf::from)
-    .chain([cpp, "-o".into(), exe.clone()])
+    .map(std::ffi::OsString::from)
     .collect();
-    let (ok, _, err) = bounded(&compiler, &args);
-    assert!(ok, "{name}: compiler failed\n{err}");
+    let res = child_deadline::cxx_with_runner(&compiler, &flags, &cpp, &exe, |comp, args| {
+        let path_args: Vec<PathBuf> = args.iter().map(PathBuf::from).collect();
+        let (ok, _, err) = bounded(&comp.to_path_buf(), &path_args);
+        if ok { Ok(()) } else { Err(err) }
+    });
+    assert!(res.is_ok(), "{name}: compiler failed\n{}", res.unwrap_err());
     Model { dir, exe }
 }
 

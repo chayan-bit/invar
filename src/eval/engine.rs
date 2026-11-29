@@ -149,6 +149,9 @@ impl Evaluator<'_> {
                         "invalid checked for bounds",
                     ));
                 };
+                if let Some(fast) = fast_for::try_run_for(self, env, name, i, hi, body) {
+                    return fast;
+                }
                 env.push_scope();
                 let result = (|| {
                     while i < hi {

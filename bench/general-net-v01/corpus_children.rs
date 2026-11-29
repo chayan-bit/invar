@@ -101,41 +101,10 @@ fn artifact_record(a: &compiled::Artifact) -> Json {
     json!({"abi":a.abi_version(),"target":format!("{:?}",a.target()),"source_sha256":base::digest(a.source().as_bytes()),"states":a.states(),"frame_bytes":a.frame_bytes(),"params":a.params().iter().map(|p|format!("{p:?}")).collect::<Vec<_>>(),"result":format!("{:?}",a.result()),"task_bytes":c.task_bytes(),"owned":{"elements":o.elements(),"allocations":o.allocations(),"cleanup_events":o.cleanup_events(),"heap_words":o.heap_words(),"cleanup_words":o.cleanup_words(),"storage_bytes":o.storage_bytes()},"speculation":{"slots":s.slots(),"slot_bytes":s.slot_bytes(),"heap_words":s.heap_words(),"trace_words":s.trace_words(),"cleanup_words":s.cleanup_words(),"scratch_bytes":s.scratch_bytes(),"limits":{"slots":l.slots,"fuel":l.fuel,"transitions":l.transitions,"trace_events":l.trace_events,"quantum":l.quantum,"lookahead":l.lookahead,"scratch_bytes":l.scratch_bytes}},"fork_plan":fork(a),"device_layout":a.device_layout().map(|d|json!({"kernel":d.kernel_name(),"groups":d.groups(),"threads":d.group_threads(),"state_words":d.state_words(),"max_rounds":d.max_rounds()}))})
 }
 
-const SHIM: &str = r#"
-#include <barrier>
-std::barrier group_barrier(32);
-#define __device__
-#define __global__
-#define __shared__ static
-#define __syncthreads() group_barrier.arrive_and_wait()
-struct Dim {unsigned x=1,y=1,z=1;};
-Dim gridDim,blockDim{32,1,1};thread_local Dim threadIdx{0,0,0},blockIdx{0,0,0};
-"#;
-const METAL_SHIM: &str = r#"
-#define device
-#define thread
-#define threadgroup
-#define constant
-#define kernel
-using uint=unsigned;using ulong=__UINT64_TYPE__;
-#if __SIZEOF_LONG__ == 4
-#define long long long
-#endif
-struct uint3 {uint x,y,z;};
-namespace metal {enum class mem_flags {mem_device=1,mem_threadgroup=2};
-inline unsigned operator|(mem_flags a,mem_flags b){return unsigned(a)|unsigned(b);}
-inline void threadgroup_barrier(unsigned){group_barrier.arrive_and_wait();}}
-"#;
-const METAL_BRIDGE: &str = r#"
-#undef thread
-#undef device
-#undef threadgroup
-#undef constant
-#undef kernel
-#undef long
-inline void host_entry(const gnet_w* input,gnet_w* output,gnet_u* trace,const gnet_u* config,gnet_w* heap,gnet_u* cleanup,GnetTask* task,GnetSpecSlot* slots,gnet_w* private_heap,gnet_u* private_trace,gnet_u* private_cleanup,gnet_u* state){
- invar_gnet_children_v5(input,output,trace,config,heap,cleanup,task,slots,private_heap,private_trace,private_cleanup,state,threadIdx.x,uint3{0,0,0},uint3{1,1,1},uint3{blockDim.x,1,1});}
-"#;
+#[path = "corpus_children/shims.rs"]
+mod shims;
+use shims::{METAL_BRIDGE, METAL_SHIM, SHIM};
+
 struct Harness {
     cpu: owned::Cpu,
     artifact: compiled::Artifact,
@@ -440,34 +409,35 @@ pub fn failures_and_source_order() {
     let ordered_bytes = fs::read(base::root().join("children/ordered_runtime.inv")).unwrap();
     let ordered_checked = checked(&ordered_bytes).unwrap();
     let ordered = lower(&ordered_bytes);
-    let inputs = [
-        eval::Value::U32(30),
-        eval::Value::U32(0),
-        eval::Value::I32(3),
-    ];
+
     let bound = oracle::Limits {
         fuel: 1000,
         transitions: 100000,
         trace_events: 10000,
         array_elements: 128,
     };
-    for target in [
-        compiled::Target::Cpu,
-        compiled::Target::Cuda,
-        compiled::Target::Metal,
-    ] {
-        let h = Harness::new(emit(&branch, "run", target, private(), storage()).unwrap());
+    let per_target: Vec<_> = std::thread::scope(|scope| {
+        [compiled::Target::Cpu, compiled::Target::Cuda, compiled::Target::Metal]
+            .into_iter()
+            .map(|target| {
+                let (branch, branch_checked, ordered, ordered_checked) =
+                    (&branch, &branch_checked, &ordered, &ordered_checked);
+                scope.spawn(move || {
+                    let inputs = [eval::Value::U32(30), eval::Value::U32(0), eval::Value::I32(3)];
+                    let (mut rows, mut comparisons, mut fuel_prefixes, mut maximum_width) =
+                        (Vec::new(), 0usize, 0usize, 0i64);
+        let h = Harness::new(emit(branch, "run", target, private(), storage()).unwrap());
         assert!(!h.artifact.fork_plan().unwrap().candidates.is_empty());
         for mode in ["", "generation", "stale", "missing", "alias"] {
             if target != compiled::Target::Cpu && matches!(mode, "missing" | "alias") {
                 continue;
             }
-            let source = eval::named::observe_named(&branch_checked, "run", &inputs, bound.fuel);
+            let source = eval::named::observe_named(branch_checked, "run", &inputs, bound.fuel);
             let expected =
-                oracle::observe_call(&branch, &branch.verify().unwrap(), "run", &inputs, bound)
+                oracle::observe_call(branch, &branch.verify().unwrap(), "run", &inputs, bound)
                     .unwrap();
             base::equal(&source, &expected.semantic, "child guard source");
-            let (receipt, run) = compare_source(&h, &branch, "run", &inputs, bound, mode, 2);
+            let (receipt, run) = compare_source(&h, branch, "run", &inputs, bound, mode, 2);
             if mode.is_empty() {
                 assert!(
                     run.stats[0] > 0 && run.stats[1] > 0,
@@ -502,9 +472,9 @@ pub fn failures_and_source_order() {
             eval::Value::U32(1),
             eval::Value::I32(i32::MAX),
         ];
-        let source = eval::named::observe_named(&branch_checked, "run", &input, bound.fuel);
+        let source = eval::named::observe_named(branch_checked, "run", &input, bound.fuel);
         let expected =
-            oracle::observe_call(&branch, &branch.verify().unwrap(), "run", &input, bound).unwrap();
+            oracle::observe_call(branch, &branch.verify().unwrap(), "run", &input, bound).unwrap();
         base::equal(&source, &expected.semantic, "projection guard source");
         let run = h.execute(&input, bound, &[1], 2, "");
         assert_eq!(run.stats[0], 0);
@@ -514,7 +484,7 @@ pub fn failures_and_source_order() {
             target,
             &source,
             &expected,
-            h.compare(&branch, &expected, &run),
+            h.compare(branch, &expected, &run),
         ));
         comparisons += 1;
         if target != compiled::Target::Cpu {
@@ -551,10 +521,10 @@ pub fn failures_and_source_order() {
                 },
             ),
         ] {
-            let h = Harness::new(emit(&branch, "run", target, spec, storage()).unwrap());
-            let source = eval::named::observe_named(&branch_checked, "run", &inputs, bound.fuel);
+            let h = Harness::new(emit(branch, "run", target, spec, storage()).unwrap());
+            let source = eval::named::observe_named(branch_checked, "run", &inputs, bound.fuel);
             let expected =
-                oracle::observe_call(&branch, &branch.verify().unwrap(), "run", &inputs, bound)
+                oracle::observe_call(branch, &branch.verify().unwrap(), "run", &inputs, bound)
                     .unwrap();
             base::equal(&source, &expected.semantic, label);
             let run = h.execute(&inputs, bound, &[1], 2, "");
@@ -565,11 +535,11 @@ pub fn failures_and_source_order() {
                 target,
                 &source,
                 &expected,
-                h.compare(&branch, &expected, &run),
+                h.compare(branch, &expected, &run),
             ));
             comparisons += 1;
         }
-        let h = Harness::new(emit(&ordered, "run", target, private(), storage()).unwrap());
+        let h = Harness::new(emit(ordered, "run", target, private(), storage()).unwrap());
         for value in [3, i32::MAX] {
             let input = [
                 eval::Value::U32(0),
@@ -577,9 +547,9 @@ pub fn failures_and_source_order() {
                 eval::Value::I32(value),
             ];
             let limits = oracle::Limits { fuel: 200, ..bound };
-            let source = eval::named::observe_named(&ordered_checked, "run", &input, limits.fuel);
+            let source = eval::named::observe_named(ordered_checked, "run", &input, limits.fuel);
             let expected =
-                oracle::observe_call(&ordered, &ordered.verify().unwrap(), "run", &input, limits)
+                oracle::observe_call(ordered, &ordered.verify().unwrap(), "run", &input, limits)
                     .unwrap();
             base::equal(&source, &expected.semantic, "older divergent prefix");
             let later = ordered
@@ -604,7 +574,7 @@ pub fn failures_and_source_order() {
                 target,
                 &source,
                 &expected,
-                h.compare(&ordered, &expected, &run),
+                h.compare(ordered, &expected, &run),
             ));
             comparisons += 1;
         }
@@ -613,13 +583,13 @@ pub fn failures_and_source_order() {
             eval::Value::U32(0),
             eval::Value::I32(3),
         ];
-        let complete = eval::named::observe_named(&ordered_checked, "run", &input, bound.fuel);
+        let complete = eval::named::observe_named(ordered_checked, "run", &input, bound.fuel);
         let mut prefixes = Vec::new();
         for fuel in 1..=complete.steps_used {
             let limits = oracle::Limits { fuel, ..bound };
-            let source = eval::named::observe_named(&ordered_checked, "run", &input, fuel);
+            let source = eval::named::observe_named(ordered_checked, "run", &input, fuel);
             let expected =
-                oracle::observe_call(&ordered, &ordered.verify().unwrap(), "run", &input, limits)
+                oracle::observe_call(ordered, &ordered.verify().unwrap(), "run", &input, limits)
                     .unwrap();
             base::equal(
                 &source,
@@ -627,12 +597,12 @@ pub fn failures_and_source_order() {
                 "all ordered trap fuel prefixes",
             );
             let run = h.execute(&input, limits, &[1], 2, "");
-            prefixes.push(h.compare(&ordered, &expected, &run));
+            prefixes.push(h.compare(ordered, &expected, &run));
             comparisons += 1;
             fuel_prefixes += 1;
         }
         let expected =
-            oracle::observe_call(&ordered, &ordered.verify().unwrap(), "run", &input, bound)
+            oracle::observe_call(ordered, &ordered.verify().unwrap(), "run", &input, bound)
                 .unwrap();
         let mut row = row_for_run(
             "every_positive_ordered_trap_fuel_prefix",
@@ -657,7 +627,7 @@ pub fn failures_and_source_order() {
                     }
                 };
                 let expected = oracle::observe_call(
-                    &ordered,
+                    ordered,
                     &ordered.verify().unwrap(),
                     "run",
                     &input,
@@ -665,9 +635,9 @@ pub fn failures_and_source_order() {
                 )
                 .unwrap();
                 let source =
-                    eval::named::observe_named(&ordered_checked, "run", &input, bound.fuel);
+                    eval::named::observe_named(ordered_checked, "run", &input, bound.fuel);
                 let run = h.execute(&input, limits, &[1], 2, "");
-                let mut receipt = h.compare(&ordered, &expected, &run);
+                let mut receipt = h.compare(ordered, &expected, &run);
                 receipt["bound_kind"] = json!(if trace {
                     "private_protocol_trace_cap"
                 } else {
@@ -716,6 +686,19 @@ pub fn failures_and_source_order() {
             h.compare(&net, &expected, &run),
         ));
         comparisons += 1;
+                    (rows, comparisons, fuel_prefixes, maximum_width)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect()
+    });
+    for (r, c, f, w) in per_target {
+        rows.extend(r);
+        comparisons += c;
+        fuel_prefixes += f;
+        maximum_width = maximum_width.max(w);
     }
     assert!(
         maximum_width >= 2,

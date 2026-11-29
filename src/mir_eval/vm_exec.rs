@@ -267,6 +267,19 @@ impl Interpreter<'_> {
         let mut definitions = None;
 
         loop {
+            if let Some(Some(fl)) = compiled.fast_loops.get(block_id)
+                && let Some(next_block) = super::fast_loop_exec::try_exec(
+                    fl,
+                    self.provider.is_some(),
+                    self.fuel_limit,
+                    &mut self.steps_used,
+                    &mut slots,
+                    &mut values,
+                )?
+            {
+                block_id = next_block;
+                continue;
+            }
             let cblock = compiled
                 .blocks
                 .get(block_id)

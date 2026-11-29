@@ -13,6 +13,8 @@ use crate::{
 
 mod bulk;
 mod f32_source;
+mod fast_loop;
+mod fast_loop_exec;
 pub(crate) mod frame;
 pub(crate) mod gather;
 pub(crate) mod histogram;

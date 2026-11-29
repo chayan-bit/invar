@@ -24,6 +24,9 @@
 //! must catch.
 
 mod fast_eval;
+mod fast_kernels;
+mod fast_kernels_scalar;
+mod fast_kernels_scan;
 mod fast_lanes;
 mod fast_par;
 mod fast_par_compact;
@@ -164,7 +167,7 @@ impl Stop {
 }
 
 /// Statement budget of one run (a tool limit, like the oracle's fuel).
-const STEP_LIMIT: u64 = 50_000_000;
+const STEP_LIMIT: u64 = 1_000_000_000;
 /// Call depth limit (a tool limit).
 const DEPTH_LIMIT: usize = 400;
 

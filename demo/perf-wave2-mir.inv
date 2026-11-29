@@ -1,0 +1,12 @@
+// Wave 2 benchmark: 1.05M-element (2^20) stateful non-law MIR loop.
+fn main() -> i32 {
+    var xs: Array<i32> = filled_i32(1048576u32, 3);
+    var acc: i32 = 0;
+    for i in 0u32..1048576u32 {
+        let v: i32 = xs[i];
+        let next: i32 = (acc + v) % 997;
+        xs[i] = next;
+        acc = next;
+    }
+    return acc + xs[1048575u32];
+}
