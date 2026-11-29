@@ -705,7 +705,16 @@ pub(super) fn try_run(
 
     let step_limit = machine.step_limit;
     let mut steps = machine.steps;
-    let res = if machine.workers > 1 && range.len() >= 8192 {
+    let res = if let Some(r) = super::fast_kernels::try_run_kernel(
+        &prog,
+        range,
+        &arrays,
+        machine.workers,
+        &mut steps,
+        step_limit,
+    ) {
+        r
+    } else if machine.workers > 1 && range.len() >= 8192 {
         match fast_par::try_run_parallel(
             &prog,
             range,
