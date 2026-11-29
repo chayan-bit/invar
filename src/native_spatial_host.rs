@@ -23,6 +23,7 @@ fn spatial_words(words: Vec<u32>) -> u64 {
         let mut runtime = cell.borrow_mut();
         if let Some(Array::U32(target)) = array_mut(&mut runtime, handle) {
             *target = words;
+            sync_fast_slot(&mut runtime, handle);
             true
         } else {
             false

@@ -75,7 +75,7 @@ impl Buf {
                 self.flush(1);
             }
             let n = (self.data.len() - self.len).min(s.len() - off);
-            self.data[self.len..self.len + n].copy_from_slice(&s[off..off + n]);
+            unsafe { core::ptr::copy_nonoverlapping(s.as_ptr().add(off), self.data.as_mut_ptr().add(self.len), n); }
             self.len += n;
             off += n;
         }
@@ -87,12 +87,13 @@ impl Buf {
             self.push_bytes(b"0");
             return;
         }
-        while n > 0 {
+        while n > 0 && i > 0 {
             i -= 1;
-            tmp[i] = b'0' + (n % 10) as u8;
+            unsafe { *tmp.as_mut_ptr().add(i) = b'0' + (n % 10) as u8; }
             n /= 10;
         }
-        self.push_bytes(&tmp[i..]);
+        let slice = unsafe { core::slice::from_raw_parts(tmp.as_ptr().add(i), 20 - i) };
+        self.push_bytes(slice);
     }
     fn push_i32(&mut self, n: i32) {
         if n < 0 {
@@ -136,7 +137,7 @@ fn finish(status: &[u8], extra_fn: impl FnOnce(&mut Buf), code: i32) -> ! {
         if i > 0 {
             b.push_bytes(b",");
         }
-        let (nid, len) = unsafe { CLEANUP[i] };
+        let (nid, len) = unsafe { *(&raw const CLEANUP as *const (usize, usize)).add(i) };
         let name = unsafe {
             let e = &*invar_meta_names_data.as_ptr().add(nid);
             core::slice::from_raw_parts(e.ptr, e.len)
@@ -382,7 +383,7 @@ pub extern "C" fn invar_array_drop_v1(handle: u64, name: u32) {
         }
         *slot = FastArray { ptr: core::ptr::null_mut(), len: 0, tag: 0, _pad: 0 };
         LIVE_ELEMENTS = LIVE_ELEMENTS.checked_sub(len).unwrap_or_else(|| tool(1));
-        CLEANUP[CLEANUP_LEN] = (name as usize, len);
+        *(&raw mut CLEANUP as *mut (usize, usize)).add(CLEANUP_LEN) = (name as usize, len);
         CLEANUP_LEN += 1;
     }
 }

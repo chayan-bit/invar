@@ -225,6 +225,7 @@ fn wait_bounded(mut command: Command) -> Result<Output, String> {
     ];
     let mut outputs: [Option<Vec<u8>>; 2] = [None, None];
     let mut status = None;
+    let mut wait_us: u64 = 200;
     loop {
         for (reader, slot) in readers.iter_mut().zip(outputs.iter_mut()) {
             if let Err(message) = collect(reader, slot) {
@@ -261,7 +262,8 @@ fn wait_bounded(mut command: Command) -> Result<Output, String> {
                 stderr: stderr.unwrap_or_default(),
             });
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_micros(wait_us));
+        wait_us = (wait_us * 2).min(10_000);
     }
 }
 
@@ -291,13 +293,13 @@ fn dependency_rlib(name: &str) -> Result<(PathBuf, PathBuf), String> {
                 .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".rlib"))
         })
         .collect::<Vec<_>>();
-    matches.sort();
-    let [path] = matches.as_slice() else {
+    matches.sort_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
+    let Some(path) = matches.pop() else {
         return Err(error(format!(
-            "native host requires exactly one {name} rlib beside this executable"
+            "native host requires at least one {name} rlib beside this executable"
         )));
     };
-    Ok((deps, path.clone()))
+    Ok((deps, path))
 }
 
 pub fn link_with_library(
