@@ -7,9 +7,9 @@ where
     F: Fn(T) -> R + Sync,
 {
     let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(|n| n.get().div_ceil(4))
         .unwrap_or(1)
-        .clamp(1, 6)
+        .clamp(1, 3)
         .min(items.len().max(1));
     let queue = std::sync::Mutex::new(items.into_iter().enumerate());
     let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());

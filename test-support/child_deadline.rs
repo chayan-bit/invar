@@ -581,6 +581,24 @@ mod cxx_fast {
         if hpp.is_file() && gch.is_file() {
             return Some(hpp);
         }
+        let lock = dir.join(format!("pch_{key}.lock"));
+        let acquired = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .is_ok();
+        if !acquired {
+            for _ in 0..200 {
+                if hpp.is_file() && gch.is_file() {
+                    return Some(hpp);
+                }
+                if !lock.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            return (hpp.is_file() && gch.is_file()).then_some(hpp);
+        }
         let uid = format!(
             "{}-{}",
             std::process::id(),
@@ -588,34 +606,31 @@ mod cxx_fast {
         );
         let tmp_hpp = dir.join(format!(".tmp-pch-{uid}.hpp"));
         let tmp_gch = dir.join(format!(".tmp-pch-{uid}.hpp.gch"));
-        fs::write(
-            &tmp_hpp,
-            format!(
-                "#pragma once
-{prelude}"
-            ),
-        )
-        .ok()?;
-        let status = Command::new(compiler)
-            .args(&pch_flags)
-            .args(["-x", "c++-header"])
-            .arg(&tmp_hpp)
-            .arg("-o")
-            .arg(&tmp_gch)
-            .output()
-            .ok()?;
-        if !status.status.success() {
+        let built = (|| -> Option<PathBuf> {
+            fs::write(&tmp_hpp, format!("#pragma once\n{prelude}")).ok()?;
+            let status = Command::new(compiler)
+                .args(&pch_flags)
+                .args(["-x", "c++-header"])
+                .arg(&tmp_hpp)
+                .arg("-o")
+                .arg(&tmp_gch)
+                .output()
+                .ok()?;
+            if !status.status.success() {
+                let _ = fs::remove_file(&tmp_hpp);
+                let _ = fs::remove_file(&tmp_gch);
+                return None;
+            }
+            if !hpp.is_file() {
+                let _ = fs::rename(&tmp_hpp, &hpp);
+            }
             let _ = fs::remove_file(&tmp_hpp);
+            let _ = fs::rename(&tmp_gch, &gch);
             let _ = fs::remove_file(&tmp_gch);
-            return None;
-        }
-        if !hpp.is_file() {
-            let _ = fs::rename(&tmp_hpp, &hpp);
-        }
-        let _ = fs::remove_file(&tmp_hpp);
-        let _ = fs::rename(&tmp_gch, &gch);
-        let _ = fs::remove_file(&tmp_gch);
-        (hpp.is_file() && gch.is_file()).then_some(hpp)
+            (hpp.is_file() && gch.is_file()).then_some(hpp)
+        })();
+        let _ = fs::remove_file(&lock);
+        built
     }
 
     pub fn compile<F>(

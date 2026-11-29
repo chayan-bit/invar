@@ -201,9 +201,9 @@ impl Case {
 fn model_matches_abi11_every_epoch_and_oracle() {
     let all_cases = cases();
     let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(|n| n.get().div_ceil(4))
         .unwrap_or(1)
-        .clamp(1, 6)
+        .clamp(1, 3)
         .min(all_cases.len().max(1));
     let queue = std::sync::Mutex::new(all_cases.into_iter().enumerate());
     type CaseOut = (usize, Vec<(String, u64)>, BTreeSet<i64>);
