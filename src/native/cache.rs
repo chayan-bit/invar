@@ -28,6 +28,7 @@ static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 static FAST_LINKER: OnceLock<Option<(&'static str, PathBuf)>> = OnceLock::new();
 static TOOLCHAIN_KEY: OnceLock<Option<String>> = OnceLock::new();
 static DIRECT_LINK_SPEC: OnceLock<Option<DirectLinkSpec>> = OnceLock::new();
+static DIRECT_SHARED_LINK_SPEC: OnceLock<Option<DirectLinkSpec>> = OnceLock::new();
 
 #[derive(Clone, Debug)]
 struct DirectLinkSpec {
@@ -226,7 +227,7 @@ fn split_shell_tokens(line: &str) -> Vec<String> {
     out
 }
 
-fn probe_direct_link_spec() -> Option<DirectLinkSpec> {
+fn probe_direct_link_spec(shared: bool) -> Option<DirectLinkSpec> {
     if !cfg!(target_os = "linux") {
         return None;
     }
@@ -236,7 +237,12 @@ fn probe_direct_link_spec() -> Option<DirectLinkSpec> {
         .and_then(|p| file_stamp(&p))
         .unwrap_or_else(|| cc.to_string_lossy().into_owned());
     let ld_stamp = file_stamp(ld_path).unwrap_or_else(|| ld_path.to_string_lossy().into_owned());
-    let spec_key = digest_hex(&[b"direct-link-v1", cc_stamp.as_bytes(), ld_stamp.as_bytes()]);
+    let kind: &[u8] = if shared {
+        b"direct-shared-link-v1"
+    } else {
+        b"direct-link-v1"
+    };
+    let spec_key = digest_hex(&[kind, cc_stamp.as_bytes(), ld_stamp.as_bytes()]);
     let dir = cache_dir();
     let spec_file = dir.join(format!("link_spec_{spec_key}.txt"));
     if let Ok(text) = fs::read_to_string(&spec_file)
@@ -247,8 +253,16 @@ fn probe_direct_link_spec() -> Option<DirectLinkSpec> {
     }
 
     let sentinel_in = "/tmp/__invar_probe_in__.o";
-    let sentinel_out = "/tmp/__invar_probe_out__";
-    let out = Command::new(&cc)
+    let sentinel_out = if shared {
+        "/tmp/__invar_probe_out__.so"
+    } else {
+        "/tmp/__invar_probe_out__"
+    };
+    let mut probe = Command::new(&cc);
+    if shared {
+        probe.arg("-shared");
+    }
+    let out = probe
         .arg(ld_flag)
         .args(["-###", sentinel_in, "-lm", "-o", sentinel_out])
         .output()
@@ -286,8 +300,15 @@ fn probe_direct_link_spec() -> Option<DirectLinkSpec> {
             i += 2;
             continue;
         }
-        if tok.starts_with("-plugin-opt=") || tok.starts_with("-fuse-ld=") {
+        if tok.starts_with("-plugin-opt=")
+            || tok.starts_with("-fuse-ld=")
+            || (shared && tok.starts_with("-dynamic-linker="))
+        {
             i += 1;
+            continue;
+        }
+        if shared && tok == "-dynamic-linker" {
+            i += 2;
             continue;
         }
         if seen_in {
@@ -322,7 +343,13 @@ fn probe_direct_link_spec() -> Option<DirectLinkSpec> {
 
 fn direct_link_spec() -> Option<&'static DirectLinkSpec> {
     DIRECT_LINK_SPEC
-        .get_or_init(probe_direct_link_spec)
+        .get_or_init(|| probe_direct_link_spec(false))
+        .as_ref()
+}
+
+fn direct_shared_link_spec() -> Option<&'static DirectLinkSpec> {
+    DIRECT_SHARED_LINK_SPEC
+        .get_or_init(|| probe_direct_link_spec(true))
         .as_ref()
 }
 
@@ -557,4 +584,141 @@ pub(super) fn try_link_cached(
         ));
     }
     Ok(true)
+}
+
+fn ensure_export_host_object(host_source: &str) -> Result<PathBuf, String> {
+    let version = toolchain_key().ok_or_else(|| error("rustc version probe failed"))?;
+    let key = digest_hex(&[
+        b"export-host-obj-v2",
+        version.as_bytes(),
+        host_source.as_bytes(),
+    ]);
+    let dir = cache_dir();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let obj = dir.join(format!("invar_export_host_{key}.o"));
+    if obj.is_file() {
+        return Ok(obj);
+    }
+    let stamp = format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+    );
+    let rs_src = dir.join(format!(".tmp-exporthost-{stamp}.rs"));
+    let tmp_o = dir.join(format!(".tmp-exporthost-{stamp}.o"));
+    fs::write(&rs_src, host_source).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(rustc_bin());
+    cmd.arg("--edition=2024")
+        .arg("--crate-type=lib")
+        .arg("--emit=obj")
+        .arg("--crate-name=invar_export_host")
+        .arg("-C")
+        .arg("codegen-units=1")
+        .arg("-C")
+        .arg("opt-level=2")
+        .arg("-C")
+        .arg("panic=abort")
+        .arg("-C")
+        .arg("relocation-model=pic")
+        .arg("--cfg")
+        .arg("invar_cached_export_host")
+        .arg(&rs_src)
+        .arg("-o")
+        .arg(&tmp_o);
+    let built = wait_bounded(cmd)?;
+    let _ = fs::remove_file(&rs_src);
+    if !built.status.success() {
+        let _ = fs::remove_file(&tmp_o);
+        return Err(format!(
+            "cached export host compile failed: {}",
+            String::from_utf8_lossy(&built.stderr)
+        ));
+    }
+    let _ = fs::rename(&tmp_o, &obj);
+    let _ = fs::remove_file(&tmp_o);
+    Ok(obj)
+}
+
+pub(super) fn try_link_export_shared(
+    host_source: &str,
+    object_path: &Path,
+    exported_symbols: &[String],
+    scratch_dir: &Path,
+    output: &Path,
+) -> Result<bool, String> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return Ok(false);
+    }
+    let Ok(host_obj) = ensure_export_host_object(host_source) else {
+        return Ok(false);
+    };
+
+    let version_script = if cfg!(target_os = "linux") {
+        let vs_path = scratch_dir.join("exports.map");
+        let mut map = String::from(
+            "{
+  global:
+",
+        );
+        for sym in exported_symbols {
+            map.push_str("    ");
+            map.push_str(sym);
+            map.push_str(
+                ";
+",
+            );
+        }
+        map.push_str(
+            "  local:
+    *;
+};
+",
+        );
+        fs::write(&vs_path, map).map_err(|e| e.to_string())?;
+        Some(vs_path)
+    } else {
+        None
+    };
+
+    // Fast path on Linux: invoke mold / ld.lld directly (~2 ms vs ~1,500 ms via rustc cdylib).
+    if let Some(spec) = direct_shared_link_spec()
+        && let Some(vs) = &version_script
+    {
+        let mut ld = Command::new(&spec.linker);
+        if spec.linker.ends_with("/mold") {
+            ld.arg("--threads=1");
+        }
+        ld.args(&spec.prefix)
+            .args(["-Bsymbolic", "--gc-sections"])
+            .arg(format!("--version-script={}", vs.display()))
+            .arg(object_path)
+            .arg(&host_obj)
+            .args(&spec.suffix)
+            .arg("-o")
+            .arg(output);
+        if let Ok(linked) = wait_bounded(ld)
+            && linked.status.success()
+        {
+            return Ok(true);
+        }
+    }
+
+    let mut cc = Command::new(cc_bin());
+    if cfg!(target_os = "linux") {
+        if let Some(ld) = fast_linker_arg() {
+            cc.arg(ld);
+        }
+        cc.args(["-shared", "-Wl,-Bsymbolic", "-Wl,--gc-sections"]);
+        if let Some(vs) = &version_script {
+            cc.arg(format!("-Wl,--version-script={}", vs.display()));
+        }
+    } else if cfg!(target_os = "macos") {
+        cc.args(["-dynamiclib", "-Wl,-twolevel_namespace", "-Wl,-dead_strip"]);
+        for sym in exported_symbols {
+            cc.arg(format!("-Wl,-exported_symbol,_{sym}"));
+        }
+    }
+    cc.arg(object_path).arg(&host_obj).arg("-o").arg(output);
+    let linked = wait_bounded(cc)?;
+    Ok(linked.status.success())
 }
