@@ -689,7 +689,7 @@ pub(super) fn try_link_export_shared(
             ld.arg("--threads=1");
         }
         ld.args(&spec.prefix)
-            .args(["-Bsymbolic", "--gc-sections"])
+            .args(["-Bsymbolic", "--gc-sections", "--no-undefined"])
             .arg(format!("--version-script={}", vs.display()))
             .arg(object_path)
             .arg(&host_obj)
@@ -708,7 +708,12 @@ pub(super) fn try_link_export_shared(
         if let Some(ld) = fast_linker_arg() {
             cc.arg(ld);
         }
-        cc.args(["-shared", "-Wl,-Bsymbolic", "-Wl,--gc-sections"]);
+        cc.args([
+            "-shared",
+            "-Wl,-Bsymbolic",
+            "-Wl,--gc-sections",
+            "-Wl,--no-undefined",
+        ]);
         if let Some(vs) = &version_script {
             cc.arg(format!("-Wl,--version-script={}", vs.display()));
         }

@@ -100,7 +100,7 @@ struct Ir<'a> {
     /// Debug builds: `, !dbg !N` appended to every instruction line.
     location: String,
     debug_bytes: usize,
-    fast_array_locals: HashMap<usize, u32>,
+    fast_array_locals: std::collections::BTreeMap<usize, u32>,
     array_ref_local: HashMap<ValueId, (usize, u32)>,
     hoisted_loops: HashMap<mir::BlockId, fast_loop::HoistedLoop>,
     in_fast_loop: Option<mir::BlockId>,

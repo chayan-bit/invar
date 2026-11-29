@@ -188,14 +188,18 @@ fn llvm_ir_debug(
                 )
             })
             .collect::<HashMap<_, _>>();
-        let mut fast_array_locals = HashMap::new();
+        let mut fast_array_locals = std::collections::BTreeMap::new();
         let mut array_ref_local = HashMap::new();
-        if !exporting {
+        if !exporting && function.blocks.len() <= 128 {
             for (slot, name) in function.declaration_order.iter().enumerate() {
                 if let Some(tag) = function.locals.get(name).and_then(|l| fast_ir::fast_tag(&l.ty)) {
                     fast_array_locals.insert(slot, tag);
                 }
             }
+            if fast_array_locals.len() > 16 {
+                fast_array_locals.clear();
+            }
+            if !fast_array_locals.is_empty() {
             for block in &function.blocks {
                 for inst in &block.instructions {
                     if let (
@@ -209,8 +213,9 @@ fn llvm_ir_debug(
                     }
                 }
             }
+            }
         }
-        let hoisted_loops = if !exporting && debug.is_none() {
+        let hoisted_loops = if !exporting && function.blocks.len() <= 128 {
             fast_loop::find_hoisted_loops(function)
         } else {
             HashMap::new()

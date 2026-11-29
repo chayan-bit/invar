@@ -285,7 +285,8 @@ unsafe fn dispatch(ordinal: usize, args: *const Arg, argc: u32, out: *mut Output
         // SAFETY: arity/alignment/null are checked; caller supplies readable
         // storage for argc Args. Copy decoding creates no escaping reference.
         let Some(value) = (unsafe { scalar_arg(args.add(n), *tag) }) else { reject_abi(); return 1; };
-        values[n] = value;
+        let Some(slot) = values.get_mut(n) else { reject_abi(); return 1; };
+        *slot = value;
     }
     // SAFETY: out was checked above; finish only writes it after full success.
     unsafe { finish(ordinal, &values, out) }
@@ -335,7 +336,8 @@ pub unsafe extern "C" fn call_arrays(
             // SAFETY: argc, null and alignment were checked against the signature.
             let Some(value) = (unsafe { scalar_arg(args.add(scalar), *tag) }) else { reject_abi(); return 1; };
             scalar += 1;
-            values[n] = value;
+            let Some(slot) = values.get_mut(n) else { reject_abi(); return 1; };
+        *slot = value;
             continue;
         }
         // SAFETY: count, null and alignment were checked; the copy creates no reference.
@@ -347,7 +349,8 @@ pub unsafe extern "C" fn call_arrays(
             push_array(&mut runtime, entry)
         });
         if handle == 0 { reject_abi(); return 1; }
-        values[n] = handle;
+        let Some(slot) = values.get_mut(n) else { reject_abi(); return 1; };
+        *slot = handle;
     }
     // SAFETY: out was checked above; finish only writes it after full success.
     unsafe { finish(ordinal, &values, out) }
@@ -580,14 +583,13 @@ fn alloc_frame(runtime: &mut Runtime, slots: u32) -> *mut i64 {
         latch(runtime, 2, 3, 0, 0); return ptr::null_mut();
     }
     let idx = runtime.frame_count;
+    let Some(frame) = runtime.frame_storage.get_mut(idx) else {
+        latch(runtime, 2, 3, 0, 0); return ptr::null_mut();
+    };
     runtime.frame_count += 1;
-    let frame = &mut runtime.frame_storage[idx];
     let n = slots as usize;
-    let mut i = 0usize;
-    while i < n {
-        frame[i] = 0;
-        i += 1;
-    }
+    // SAFETY: n <= 256 == frame.len(), so zeroing n i64 slots stays within frame.
+    unsafe { ptr::write_bytes(frame.as_mut_ptr(), 0, n); }
     frame.as_mut_ptr()
 }
 #[cfg(invar_cached_export_host)]
@@ -602,13 +604,14 @@ fn frames_empty(runtime: &Runtime) -> bool { runtime.frame_count == 0 }
 fn reserve_arrays(_runtime: &mut Runtime, count: usize) -> bool { count <= 8 }
 #[cfg(invar_cached_export_host)]
 fn push_array(runtime: &mut Runtime, entry: Entry) -> i64 {
-    if runtime.array_count >= 8 { return 0; }
     let idx = runtime.array_count;
-    runtime.array_storage[idx] = entry;
+    let Some(slot) = runtime.array_storage.get_mut(idx) else { return 0; };
+    *slot = entry;
     runtime.array_count += 1;
     runtime.array_count as i64
 }
 #[cfg(invar_cached_export_host)]
 fn get_array(runtime: &Runtime, index: usize) -> Option<Entry> {
-    (index < runtime.array_count).then(|| runtime.array_storage[index])
+    if index >= runtime.array_count { return None; }
+    runtime.array_storage.get(index).copied()
 }
