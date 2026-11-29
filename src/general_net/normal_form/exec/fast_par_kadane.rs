@@ -1,14 +1,29 @@
-//! Multi-core parallel Kadane (Tropical + Select) chunk reduction.
+//! Parallel tropical + select chunk executor (Kadane maximum-subarray family).
 
 use std::ops::Range;
 
 use super::{
     Stop,
     fast_lanes::{FExpr, FProg, FStmt, FVal, LaneRange, ReadArr},
-    fast_par_monoid::{ConcreteOut, ReplayOut, SymV, eval_sym_expr, int_of, replay_chunk_concrete},
+    fast_par_monoid::{
+        ConcreteOut, ReplayOut, SymBounds, SymV, eval_sym_expr, int_of, replay_chunk_concrete,
+    },
     value::Array,
 };
 use crate::front::BinaryOp;
+
+fn count_max_stmts(prog: &FProg, range: Range<usize>) -> u64 {
+    let mut total = 0u64;
+    for stmt in &prog.stmts[range] {
+        total += 1;
+        if let FStmt::If { yes, no, .. } = stmt {
+            let y = count_max_stmts(prog, yes.clone());
+            let n = count_max_stmts(prog, no.clone());
+            total += y.max(n);
+        }
+    }
+    total
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn par_kadane(
@@ -21,31 +36,35 @@ pub(super) fn par_kadane(
     steps: &mut u64,
     step_limit: u64,
 ) -> Option<Result<Vec<FVal>, Stop>> {
-    // Fast parallel tropical+select (Kadane) reduction:
-    // Each chunk computes exact tropical transform cur' = max(cur + a, b) AND
-    // max_cur_over_chunk = max(cur + max_a, max_b) in 1 pass, zero heap allocs!
-    let budget = u64::MAX;
+    let budget = step_limit.saturating_sub(*steps);
+    let max_lane_stmts = count_max_stmts(prog, prog.root.clone());
     let guards: Vec<_> = arrays.iter().map(|a| a.borrow()).collect();
     let ro: Vec<ReadArr<'_>> = guards.iter().map(|g| ReadArr::from_elems(g)).collect();
     let ro_slice = ro.as_slice();
 
     struct KadChunk {
-        /// cur_out = max(cur_in + ta, tb)
         ta: Option<i128>,
         tb: Option<i128>,
-        /// max_{k in chunk} cur_k = max(cur_in + best_a, best_b)
         best_a: Option<i128>,
         best_b: Option<i128>,
-        /// Track min/max possible cur + dx before clamp for overflow proof.
-        min_a: i128,
-        max_a: i128,
-        min_b: i128,
-        max_b: i128,
-        max_abs_step: i128,
+        safe_lo: i128,
+        safe_hi: i128,
         steps: u64,
         concrete_out: Option<ConcreteOut>,
         fallback: bool,
     }
+
+    let make_fallback = |steps: u64| KadChunk {
+        ta: Some(0),
+        tb: None,
+        best_a: None,
+        best_b: None,
+        safe_lo: 1,
+        safe_hi: 0,
+        steps,
+        concrete_out: None,
+        fallback: true,
+    };
 
     let opt_max = |x: Option<i128>, y: Option<i128>| match (x, y) {
         (Some(a), Some(b)) => Some(a.max(b)),
@@ -74,11 +93,8 @@ pub(super) fn par_kadane(
                             tb: None,
                             best_a: None,
                             best_b: None,
-                            min_a: 0,
-                            max_a: 0,
-                            min_b: 0,
-                            max_b: 0,
-                            max_abs_step: 0,
+                            safe_lo: i128::from(i32::MIN),
+                            safe_hi: i128::from(i32::MAX),
                             steps: st,
                             concrete_out: Some((slots, ev)),
                             fallback: false,
@@ -88,11 +104,7 @@ pub(super) fn par_kadane(
                     let mut tb: Option<i128> = None;
                     let mut best_a: Option<i128> = None;
                     let mut best_b: Option<i128> = None;
-                    let mut min_a = 0i128;
-                    let mut max_a = 0i128;
-                    let mut min_b = 0i128;
-                    let mut max_b = 0i128;
-                    let mut max_abs_step = 0i128;
+                    let mut bounds = SymBounds::new_trop();
                     let mut local_steps = 0u64;
                     let mut sym_slots: Vec<SymV> = prog
                         .init_scalars
@@ -103,123 +115,137 @@ pub(super) fn par_kadane(
                     let ind = prog.ind_slot as usize;
 
                     for k in ch {
+                        local_steps = local_steps.saturating_add(max_lane_stmts);
                         sym_slots[ind] = SymV::Concrete(range.at(k));
                         sym_slots[cur_slot] = SymV::Trop { a: Some(0), b: None };
                         sym_slots[best_slot] = SymV::Best;
+                        bounds.set_trop_state(ta, tb);
                         let mut saw_best_update = false;
                         for stmt in &prog.stmts[prog.root.clone()] {
-                            local_steps += 1;
-                            if local_steps > budget {
-                                return KadChunk {
-                                    ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                    steps: local_steps, concrete_out: None, fallback: true,
-                                };
-                            }
                             match stmt {
                                 FStmt::Assign { slot, expr } => {
-                                    let Some(v) = eval_sym_expr(prog, *expr, &sym_slots, ro_slice, false) else {
-                                        return KadChunk {
-                                            ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                            steps: local_steps, concrete_out: None, fallback: true,
-                                        };
+                                    let mut bnd_opt = Some(&mut bounds);
+                                    let Some(v) = eval_sym_expr(
+                                        prog,
+                                        *expr,
+                                        &sym_slots,
+                                        ro_slice,
+                                        false,
+                                        &mut bnd_opt,
+                                    ) else {
+                                        return make_fallback(local_steps);
                                     };
                                     sym_slots[*slot as usize] = v;
                                 }
                                 FStmt::If { cond, yes, no } if no.is_empty() && yes.len() == 1 => {
-                                    // Pattern 1: if cur < C { cur = C; } (tropical clamp)
-                                    // Pattern 2: if cur > best { best = cur; } (select update)
-                                    let FExpr::Binary { op, left, right, .. } = prog.exprs[*cond as usize] else {
-                                        return KadChunk {
-                                            ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                            steps: local_steps, concrete_out: None, fallback: true,
-                                        };
+                                    let FExpr::Binary {
+                                        op, left, right, ..
+                                    } = prog.exprs[*cond as usize]
+                                    else {
+                                        return make_fallback(local_steps);
                                     };
-                                    let FStmt::Assign { slot: dst, expr: rhs } = prog.stmts[yes.start] else {
-                                        return KadChunk {
-                                            ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                            steps: local_steps, concrete_out: None, fallback: true,
-                                        };
+                                    let FStmt::Assign { slot, expr } = prog.stmts[yes.start] else {
+                                        return make_fallback(local_steps);
                                     };
-                                    if dst as usize == cur_slot
+                                    if slot as usize == cur_slot
                                         && matches!(op, BinaryOp::Lt | BinaryOp::Le)
                                         && matches!(prog.exprs[left as usize], FExpr::Var(s) if s as usize == cur_slot)
                                     {
-                                        let Some(SymV::Concrete(cv)) = eval_sym_expr(prog, right, &sym_slots, ro_slice, false) else {
-                                            return KadChunk {
-                                                ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                                steps: local_steps, concrete_out: None, fallback: true,
-                                            };
+                                        let mut no_bnd = None;
+                                        let Some(SymV::Concrete(cv)) = eval_sym_expr(
+                                            prog,
+                                            right,
+                                            &sym_slots,
+                                            ro_slice,
+                                            false,
+                                            &mut no_bnd,
+                                        ) else {
+                                            return make_fallback(local_steps);
                                         };
-                                        let Some(SymV::Concrete(rv)) = eval_sym_expr(prog, rhs, &sym_slots, ro_slice, false) else {
-                                            return KadChunk {
-                                                ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                                steps: local_steps, concrete_out: None, fallback: true,
-                                            };
+                                        let Some(SymV::Concrete(av)) = eval_sym_expr(
+                                            prog,
+                                            expr,
+                                            &sym_slots,
+                                            ro_slice,
+                                            false,
+                                            &mut no_bnd,
+                                        ) else {
+                                            return make_fallback(local_steps);
                                         };
-                                        if cv != rv {
-                                            return KadChunk {
-                                                ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                                steps: local_steps, concrete_out: None, fallback: true,
-                                            };
+                                        let (Some(ci), Some(ai)) = (int_of(cv), int_of(av)) else {
+                                            return make_fallback(local_steps);
+                                        };
+                                        if ci != ai {
+                                            return make_fallback(local_steps);
                                         }
-                                        let c_val = int_of(cv).unwrap();
-                                        if let SymV::Trop { a: la, b: lb } = sym_slots[cur_slot] {
+                                        if let SymV::Trop { a: cur_a, b: cur_b } =
+                                            sym_slots[cur_slot]
+                                        {
                                             sym_slots[cur_slot] = SymV::Trop {
-                                                a: la,
-                                                b: opt_max(lb, Some(c_val)),
+                                                a: cur_a,
+                                                b: opt_max(cur_b, Some(ci)),
                                             };
+                                        } else {
+                                            return make_fallback(local_steps);
                                         }
-                                    } else if dst as usize == best_slot
-                                        && matches!(op, BinaryOp::Gt | BinaryOp::Ge)
-                                        && matches!(prog.exprs[left as usize], FExpr::Var(s) if s as usize == cur_slot)
-                                        && matches!(prog.exprs[right as usize], FExpr::Var(s) if s as usize == best_slot)
-                                        && matches!(prog.exprs[rhs as usize], FExpr::Var(s) if s as usize == cur_slot)
+                                    } else if slot as usize == best_slot
+                                        && matches!(prog.exprs[expr as usize], FExpr::Var(s) if s as usize == cur_slot)
+                                        && ((matches!(op, BinaryOp::Gt | BinaryOp::Ge)
+                                            && matches!(prog.exprs[left as usize], FExpr::Var(s) if s as usize == cur_slot)
+                                            && matches!(prog.exprs[right as usize], FExpr::Var(s) if s as usize == best_slot))
+                                            || (matches!(op, BinaryOp::Lt | BinaryOp::Le)
+                                                && matches!(prog.exprs[left as usize], FExpr::Var(s) if s as usize == best_slot)
+                                                && matches!(prog.exprs[right as usize], FExpr::Var(s) if s as usize == cur_slot)))
                                     {
                                         saw_best_update = true;
                                     } else {
-                                        return KadChunk {
-                                            ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                            steps: local_steps, concrete_out: None, fallback: true,
-                                        };
+                                        return make_fallback(local_steps);
                                     }
                                 }
-                                _ => {
-                                    return KadChunk {
-                                        ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                        steps: local_steps, concrete_out: None, fallback: true,
-                                    };
-                                }
+                                _ => return make_fallback(local_steps),
                             }
                         }
                         let SymV::Trop { a: la, b: lb } = sym_slots[cur_slot] else {
-                            return KadChunk {
-                                ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                                steps: local_steps, concrete_out: None, fallback: true,
-                            };
+                            return make_fallback(local_steps);
                         };
-                        if let Some(la_v) = la { max_abs_step = max_abs_step.max(la_v.abs()); }
-                        if let Some(lb_v) = lb { max_abs_step = max_abs_step.max(lb_v.abs()); }
-                        // Compose (la, lb) o (ta, tb) = (ta + la, max(tb + la, lb))
-                        let next_ta = ta.and_then(|x| la.map(|y| x + y));
-                        let next_tb = opt_max(tb.and_then(|x| la.map(|y| x + y)), lb);
+                        let next_ta = match (ta, la) {
+                            (Some(x), Some(y)) => match x.checked_add(y) {
+                                Some(s) => Some(s),
+                                None => {
+                                    bounds.mark_unsafe();
+                                    return make_fallback(local_steps);
+                                }
+                            },
+                            _ => None,
+                        };
+                        let next_tb_from_tb = match (tb, la) {
+                            (Some(x), Some(y)) => match x.checked_add(y) {
+                                Some(s) => Some(s),
+                                None => {
+                                    bounds.mark_unsafe();
+                                    return make_fallback(local_steps);
+                                }
+                            },
+                            _ => None,
+                        };
                         ta = next_ta;
-                        tb = next_tb;
-                        if let Some(a_val) = ta {
-                            min_a = min_a.min(a_val);
-                            max_a = max_a.max(a_val);
-                        }
-                        if let Some(b_val) = tb {
-                            min_b = min_b.min(b_val);
-                            max_b = max_b.max(b_val);
-                        }
+                        tb = opt_max(next_tb_from_tb, lb);
                         if saw_best_update {
                             best_a = opt_max(best_a, ta);
                             best_b = opt_max(best_b, tb);
                         }
                     }
+                    let (safe_lo, safe_hi) = bounds.safe_interval();
                     KadChunk {
-                        ta, tb, best_a, best_b, min_a, max_a, min_b, max_b, max_abs_step,
-                        steps: local_steps, concrete_out: None, fallback: false,
+                        ta,
+                        tb,
+                        best_a,
+                        best_b,
+                        safe_lo,
+                        safe_hi,
+                        steps: local_steps,
+                        concrete_out: None,
+                        fallback: false,
                     }
                 })
             })
@@ -230,8 +256,14 @@ pub(super) fn par_kadane(
     if p1.iter().any(|c| c.fallback) {
         return None;
     }
+    let mut chunk_steps: Vec<u64> = p1.iter().map(|c| c.steps).collect();
+
     let (c0_slots, c0_ev) = p1[0].concrete_out.as_ref()?;
     if let Some((_, stop)) = c0_ev {
+        *steps = steps.saturating_add(chunk_steps[0]);
+        if *steps > step_limit {
+            return Some(Err(Stop::tool("step limit")));
+        }
         return Some(Err(stop.clone().into_stop()));
     }
 
@@ -243,23 +275,21 @@ pub(super) fn par_kadane(
     for t in 1..chunks.len() {
         seeds.push((cur_val, best_val));
         let c = &p1[t];
-        // Safe if cur_in + [min_a..max_a] and [min_b..max_b] stay well inside i32
-        // (with margin for a single step element; conservatively require 2x headroom or replay).
-        let lo_est = (cur_val + c.min_a).min(c.min_b);
-        let hi_est = (cur_val + c.max_a).max(c.max_b);
-        let safe = lo_est.saturating_sub(c.max_abs_step) >= i128::from(i32::MIN)
-            && hi_est.saturating_add(c.max_abs_step) <= i128::from(i32::MAX);
-        if !safe {
+        if !(c.safe_lo <= cur_val && cur_val <= c.safe_hi) {
             needs_replay[t] = true;
         }
-        let chunk_best = opt_max(c.best_a.map(|a| cur_val + a), c.best_b);
+        let chunk_best = opt_max(c.best_a.and_then(|a| cur_val.checked_add(a)), c.best_b);
         if let Some(cb) = chunk_best {
             best_val = best_val.max(cb);
         }
-        cur_val = opt_max(c.ta.map(|a| cur_val + a), c.tb).unwrap_or(cur_val);
+        cur_val = opt_max(c.ta.and_then(|a| cur_val.checked_add(a)), c.tb).unwrap_or(cur_val);
+        if cur_val < i128::from(i32::MIN) || cur_val > i128::from(i32::MAX) {
+            needs_replay[t] = true;
+            cur_val = cur_val.clamp(i128::from(i32::MIN), i128::from(i32::MAX));
+        }
     }
 
-    let mut total_steps: u64 = p1.iter().map(|c| c.steps).sum();
+    let skipped_some = needs_replay[1..].iter().any(|&r| !r);
     if needs_replay.iter().any(|&r| r) {
         let replays: Vec<ReplayOut> = std::thread::scope(|scope| {
             let handles: Vec<_> = (1..chunks.len())
@@ -280,15 +310,25 @@ pub(super) fn par_kadane(
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         drop(guards);
-        if let Some((_, _, Some((_, stop)), _)) = replays
+        for (t, _, _, st) in &replays {
+            chunk_steps[*t] = *st;
+        }
+        if let Some((ev_t, _, Some((_, stop)), _)) = replays
             .iter()
             .filter(|(_, _, ev, _)| ev.is_some())
             .min_by_key(|(_, _, ev, _)| ev.as_ref().unwrap().0)
         {
+            let used: u64 = chunk_steps[..=*ev_t].iter().sum();
+            if skipped_some && steps.saturating_add(used) > step_limit {
+                return None;
+            }
+            *steps = steps.saturating_add(used);
+            if *steps > step_limit {
+                return Some(Err(Stop::tool("step limit")));
+            }
             return Some(Err(stop.clone().into_stop()));
         }
-        for (t, sl, _, st) in replays {
-            total_steps = total_steps.saturating_add(st);
+        for (t, sl, _, _) in replays {
             if t == chunks.len() - 1 {
                 cur_val = int_of(sl[cur_slot])?;
                 best_val = int_of(sl[best_slot])?;
@@ -298,7 +338,14 @@ pub(super) fn par_kadane(
         drop(guards);
     }
 
-    let _ = (total_steps, steps, step_limit);
+    let total_steps: u64 = chunk_steps.iter().sum();
+    if skipped_some && steps.saturating_add(total_steps) > step_limit {
+        return None;
+    }
+    *steps = steps.saturating_add(total_steps);
+    if *steps > step_limit {
+        return Some(Err(Stop::tool("step limit")));
+    }
 
     let mut final_slots = prog.init_scalars.clone();
     final_slots[cur_slot] = FVal::I32(i32::try_from(cur_val).ok()?);

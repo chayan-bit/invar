@@ -1,4 +1,6 @@
-//! Multi-core parallel carried scalar monoids (Sum, Product, Affine, Kadane, Prefix).
+//! Parallel symbolic monoid chunk executor for carried scalar recurrences:
+//! LiftedSum, SaturatedProduct, Affine (checked & wrapping), Sealed wrapping sum/product.
+//! Stack-allocated `Copy` symbolic values (`SymV`): zero heap allocations per lane.
 
 use std::ops::Range;
 
@@ -10,33 +12,238 @@ use super::{
 };
 use crate::{
     front::{BinaryOp, UnaryOp},
-    general_net::normal_form::{IntTy, LoopNode, Order, Rep, Ring},
-    laws::Law,
+    general_net::normal_form::{IntTy, Law, LoopNode, Order, Rep, Ring},
 };
-
-const SATURATE: i128 = 1 << 40;
 
 pub(super) type ConcreteOut = (Vec<FVal>, Option<(usize, FStop)>);
 pub(super) type ReplayOut = (usize, Vec<FVal>, Option<(usize, FStop)>, u64);
 
-// ---------------------------------------------------------------------------
-// 4. Parallel Carried Scalar Monoids (Sum, Product, Affine, Kadane, Prefix)
-// ---------------------------------------------------------------------------
+#[inline(always)]
+fn div_ceil_pos(n: i128, d: i128) -> i128 {
+    let q = n.div_euclid(d);
+    if n.rem_euclid(d) != 0 { q + 1 } else { q }
+}
 
+const SATURATE: i128 = 1i128 << 62;
+
+/// Exact entry-value safe interval `[safe_lo, safe_hi]` proving every checked
+/// intermediate arithmetic operation in a chunk stays inside its target integer
+/// range. Any violation or `i128` overflow collapses the interval (`safe_lo > safe_hi`)
+/// so the chunk is replayed concretely in Pass 2.
+#[derive(Clone, Copy)]
+pub(super) enum SymBounds {
+    Lin {
+        chunk_a: i128,
+        chunk_b: i128,
+        ty_lo: i128,
+        ty_hi: i128,
+        safe_lo: i128,
+        safe_hi: i128,
+    },
+    Trop {
+        chunk_ta: Option<i128>,
+        chunk_tb: Option<i128>,
+        safe_lo: i128,
+        safe_hi: i128,
+    },
+}
+
+impl SymBounds {
+    pub(super) fn new_lin(ty_lo: i128, ty_hi: i128) -> Self {
+        Self::Lin {
+            chunk_a: 1,
+            chunk_b: 0,
+            ty_lo,
+            ty_hi,
+            safe_lo: ty_lo,
+            safe_hi: ty_hi,
+        }
+    }
+
+    pub(super) fn new_trop() -> Self {
+        Self::Trop {
+            chunk_ta: Some(0),
+            chunk_tb: None,
+            safe_lo: i128::from(i32::MIN),
+            safe_hi: i128::from(i32::MAX),
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn mark_unsafe(&mut self) {
+        match self {
+            Self::Lin {
+                safe_lo, safe_hi, ..
+            }
+            | Self::Trop {
+                safe_lo, safe_hi, ..
+            } => {
+                *safe_lo = 1;
+                *safe_hi = 0;
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn set_lin_state(&mut self, a: i128, b: i128) {
+        if let Self::Lin {
+            chunk_a, chunk_b, ..
+        } = self
+        {
+            *chunk_a = a;
+            *chunk_b = b;
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn set_trop_state(&mut self, ta: Option<i128>, tb: Option<i128>) {
+        if let Self::Trop {
+            chunk_ta, chunk_tb, ..
+        } = self
+        {
+            *chunk_ta = ta;
+            *chunk_tb = tb;
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn safe_interval(self) -> (i128, i128) {
+        match self {
+            Self::Lin {
+                safe_lo, safe_hi, ..
+            }
+            | Self::Trop {
+                safe_lo, safe_hi, ..
+            } => (safe_lo, safe_hi),
+        }
+    }
+
+    /// Constrain entry `x0` so that the checked intermediate value `ea * x_lane + eb`
+    /// (where `x_lane = chunk_a * x0 + chunk_b`) fits in `[ty_lo, ty_hi]`.
+    #[inline(always)]
+    fn constrain_lin(&mut self, ea: i128, eb: i128) {
+        let Self::Lin {
+            chunk_a,
+            chunk_b,
+            ty_lo,
+            ty_hi,
+            safe_lo,
+            safe_hi,
+        } = self
+        else {
+            return;
+        };
+        if *safe_lo > *safe_hi {
+            return;
+        }
+        let Some(tot_a) = ea.checked_mul(*chunk_a) else {
+            self.mark_unsafe();
+            return;
+        };
+        let Some(ab) = ea.checked_mul(*chunk_b) else {
+            self.mark_unsafe();
+            return;
+        };
+        let Some(tot_b) = ab.checked_add(eb) else {
+            self.mark_unsafe();
+            return;
+        };
+        if tot_a == 0 {
+            if tot_b < *ty_lo || tot_b > *ty_hi {
+                self.mark_unsafe();
+            }
+            return;
+        }
+        let (req_lo, req_hi) = if tot_a > 0 {
+            let (Some(lo_num), Some(hi_num)) = (ty_lo.checked_sub(tot_b), ty_hi.checked_sub(tot_b))
+            else {
+                self.mark_unsafe();
+                return;
+            };
+            (div_ceil_pos(lo_num, tot_a), hi_num.div_euclid(tot_a))
+        } else {
+            let Some(pos_a) = tot_a.checked_neg() else {
+                self.mark_unsafe();
+                return;
+            };
+            let (Some(lo_num), Some(hi_num)) =
+                (tot_b.checked_sub(*ty_hi), tot_b.checked_sub(*ty_lo))
+            else {
+                self.mark_unsafe();
+                return;
+            };
+            (div_ceil_pos(lo_num, pos_a), hi_num.div_euclid(pos_a))
+        };
+        *safe_lo = (*safe_lo).max(req_lo);
+        *safe_hi = (*safe_hi).min(req_hi);
+    }
+
+    /// Constrain entry `cur0` so that the checked tropical intermediate
+    /// `max(x_lane + ra, rb)` (where `x_lane = max(cur0 + chunk_ta, chunk_tb)`)
+    /// fits in `[i32::MIN, i32::MAX]`.
+    #[inline(always)]
+    fn constrain_trop(&mut self, ra: Option<i128>, rb: Option<i128>) {
+        let Self::Trop {
+            chunk_ta,
+            chunk_tb,
+            safe_lo,
+            safe_hi,
+        } = self
+        else {
+            return;
+        };
+        if *safe_lo > *safe_hi {
+            return;
+        }
+        let lo = i128::from(i32::MIN);
+        let hi = i128::from(i32::MAX);
+        if let Some(ra_v) = ra {
+            if let Some(cta) = *chunk_ta {
+                let Some(delta) = cta.checked_add(ra_v) else {
+                    self.mark_unsafe();
+                    return;
+                };
+                let (Some(req_lo), Some(req_hi)) = (lo.checked_sub(delta), hi.checked_sub(delta))
+                else {
+                    self.mark_unsafe();
+                    return;
+                };
+                *safe_lo = (*safe_lo).max(req_lo);
+                *safe_hi = (*safe_hi).min(req_hi);
+            }
+            if let Some(ctb) = *chunk_tb {
+                match ctb.checked_add(ra_v) {
+                    Some(v) if v >= lo && v <= hi => {}
+                    _ => {
+                        self.mark_unsafe();
+                        return;
+                    }
+                }
+            }
+        }
+        if let Some(rb_v) = rb
+            && (rb_v < lo || rb_v > hi)
+        {
+            self.mark_unsafe();
+        }
+    }
+}
+
+/// Stack-allocated `Copy` symbolic value for parallel chunk reduction.
 #[derive(Clone, Copy)]
 pub(super) enum SymV {
     Concrete(FVal),
-    /// a * x + b (for Sum, Product, Affine, Wrapping)
+    /// Affine in carried var `x`: `a * x + b` (in `i128`, or mod 2^32 for wrapping u32).
     Lin {
         a: i128,
         b: i128,
     },
-    /// Tropical: max(x + a, b) (a = None => constant b)
+    /// Tropical max-plus in `cur`: `max(cur + a, b)`. `None` means `-inf`.
     Trop {
         a: Option<i128>,
         b: Option<i128>,
     },
-    /// Select variable (best)
+    /// Placeholder for the select `best` variable in Kadane.
     Best,
 }
 
@@ -46,13 +253,15 @@ pub(super) fn eval_sym_expr(
     slots: &[SymV],
     arrs: &[ReadArr<'_>],
     wrapping_u32: bool,
+    bounds: &mut Option<&mut SymBounds>,
 ) -> Option<SymV> {
     match prog.exprs[id as usize] {
         FExpr::Const(v) => Some(SymV::Concrete(v)),
         FExpr::Var(s) => Some(slots[s as usize]),
         FExpr::Len(a) => Some(SymV::Concrete(FVal::U32(arrs[a as usize].len() as u32))),
         FExpr::Index { arr, idx, span } => {
-            let SymV::Concrete(FVal::U32(i)) = eval_sym_expr(prog, idx, slots, arrs, wrapping_u32)?
+            let SymV::Concrete(FVal::U32(i)) =
+                eval_sym_expr(prog, idx, slots, arrs, wrapping_u32, bounds)?
             else {
                 return None;
             };
@@ -61,9 +270,23 @@ pub(super) fn eval_sym_expr(
             ))
         }
         FExpr::Unary { op, val, span } => {
-            match eval_sym_expr(prog, val, slots, arrs, wrapping_u32)? {
+            match eval_sym_expr(prog, val, slots, arrs, wrapping_u32, bounds)? {
                 SymV::Concrete(v) => Some(SymV::Concrete(eval_unary(op, v, span).ok()?)),
-                SymV::Lin { a, b } if op == UnaryOp::Neg => Some(SymV::Lin { a: -a, b: -b }),
+                SymV::Lin { a, b } if op == UnaryOp::Neg => {
+                    let (ra, rb) = match (a.checked_neg(), b.checked_neg()) {
+                        (Some(ra), Some(rb)) => (ra, rb),
+                        _ => {
+                            if let Some(bnd) = bounds.as_deref_mut() {
+                                bnd.mark_unsafe();
+                            }
+                            return None;
+                        }
+                    };
+                    if let Some(bnd) = bounds.as_deref_mut() {
+                        bnd.constrain_lin(ra, rb);
+                    }
+                    Some(SymV::Lin { a: ra, b: rb })
+                }
                 _ => None,
             }
         }
@@ -73,68 +296,81 @@ pub(super) fn eval_sym_expr(
             right,
             span,
         } => {
-            let l = eval_sym_expr(prog, left, slots, arrs, wrapping_u32)?;
-            let r = eval_sym_expr(prog, right, slots, arrs, wrapping_u32)?;
+            let l = eval_sym_expr(prog, left, slots, arrs, wrapping_u32, bounds)?;
+            let r = eval_sym_expr(prog, right, slots, arrs, wrapping_u32, bounds)?;
             match (l, r) {
                 (SymV::Concrete(lv), SymV::Concrete(rv)) => {
                     Some(SymV::Concrete(eval_binary(op, lv, rv, span).ok()?))
                 }
                 (SymV::Lin { a, b }, SymV::Concrete(rv)) => {
                     let c = int_of(rv)?;
-                    match op {
-                        BinaryOp::Add => Some(SymV::Lin {
-                            a,
-                            b: b.saturating_add(c),
-                        }),
-                        BinaryOp::Sub => Some(SymV::Lin {
-                            a,
-                            b: b.saturating_sub(c),
-                        }),
-                        BinaryOp::Mul => Some(SymV::Lin {
-                            a: sat_mul(a, c),
-                            b: sat_mul(b, c),
-                        }),
-                        _ => None,
+                    let (ra, rb) = match op {
+                        BinaryOp::Add => (a, b.checked_add(c)?),
+                        BinaryOp::Sub => (a, b.checked_sub(c)?),
+                        BinaryOp::Mul => (a.checked_mul(c)?, b.checked_mul(c)?),
+                        _ => return None,
+                    };
+                    if let Some(bnd) = bounds.as_deref_mut() {
+                        bnd.constrain_lin(ra, rb);
                     }
+                    Some(SymV::Lin { a: ra, b: rb })
                 }
                 (SymV::Concrete(lv), SymV::Lin { a, b }) => {
                     let c = int_of(lv)?;
-                    match op {
-                        BinaryOp::Add => Some(SymV::Lin {
-                            a,
-                            b: c.saturating_add(b),
-                        }),
-                        BinaryOp::Sub => Some(SymV::Lin {
-                            a: -a,
-                            b: c.saturating_sub(b),
-                        }),
-                        BinaryOp::Mul => Some(SymV::Lin {
-                            a: sat_mul(c, a),
-                            b: sat_mul(c, b),
-                        }),
-                        _ => None,
+                    let (ra, rb) = match op {
+                        BinaryOp::Add => (a, c.checked_add(b)?),
+                        BinaryOp::Sub => (a.checked_neg()?, c.checked_sub(b)?),
+                        BinaryOp::Mul => (c.checked_mul(a)?, c.checked_mul(b)?),
+                        _ => return None,
+                    };
+                    if let Some(bnd) = bounds.as_deref_mut() {
+                        bnd.constrain_lin(ra, rb);
                     }
+                    Some(SymV::Lin { a: ra, b: rb })
                 }
-                (SymV::Trop { a, b }, SymV::Concrete(rv)) if op == BinaryOp::Add => {
+                (SymV::Trop { a, b }, SymV::Concrete(rv))
+                    if matches!(op, BinaryOp::Add | BinaryOp::Sub) =>
+                {
                     let c = int_of(rv)?;
-                    Some(SymV::Trop {
-                        a: a.map(|x| x.saturating_add(c)),
-                        b: b.map(|x| x.saturating_add(c)),
-                    })
+                    let delta = if op == BinaryOp::Add {
+                        c
+                    } else {
+                        c.checked_neg()?
+                    };
+                    let ra = match a {
+                        Some(x) => Some(x.checked_add(delta)?),
+                        None => None,
+                    };
+                    let rb = match b {
+                        Some(x) => Some(x.checked_add(delta)?),
+                        None => None,
+                    };
+                    if let Some(bnd) = bounds.as_deref_mut() {
+                        bnd.constrain_trop(ra, rb);
+                    }
+                    Some(SymV::Trop { a: ra, b: rb })
                 }
                 (SymV::Concrete(lv), SymV::Trop { a, b }) if op == BinaryOp::Add => {
                     let c = int_of(lv)?;
-                    Some(SymV::Trop {
-                        a: a.map(|x| x.saturating_add(c)),
-                        b: b.map(|x| x.saturating_add(c)),
-                    })
+                    let ra = match a {
+                        Some(x) => Some(x.checked_add(c)?),
+                        None => None,
+                    };
+                    let rb = match b {
+                        Some(x) => Some(x.checked_add(c)?),
+                        None => None,
+                    };
+                    if let Some(bnd) = bounds.as_deref_mut() {
+                        bnd.constrain_trop(ra, rb);
+                    }
+                    Some(SymV::Trop { a: ra, b: rb })
                 }
                 _ => None,
             }
         }
         FExpr::WrapAdd(l, r) if wrapping_u32 => {
-            let lv = eval_sym_expr(prog, l, slots, arrs, true)?;
-            let rv = eval_sym_expr(prog, r, slots, arrs, true)?;
+            let lv = eval_sym_expr(prog, l, slots, arrs, true, bounds)?;
+            let rv = eval_sym_expr(prog, r, slots, arrs, true, bounds)?;
             match (lv, rv) {
                 (SymV::Concrete(FVal::U32(x)), SymV::Concrete(FVal::U32(y))) => {
                     Some(SymV::Concrete(FVal::U32(x.wrapping_add(y))))
@@ -148,8 +384,8 @@ pub(super) fn eval_sym_expr(
             }
         }
         FExpr::WrapMul(l, r) if wrapping_u32 => {
-            let lv = eval_sym_expr(prog, l, slots, arrs, true)?;
-            let rv = eval_sym_expr(prog, r, slots, arrs, true)?;
+            let lv = eval_sym_expr(prog, l, slots, arrs, true, bounds)?;
+            let rv = eval_sym_expr(prog, r, slots, arrs, true, bounds)?;
             match (lv, rv) {
                 (SymV::Concrete(FVal::U32(x)), SymV::Concrete(FVal::U32(y))) => {
                     Some(SymV::Concrete(FVal::U32(x.wrapping_mul(y))))
@@ -219,7 +455,6 @@ pub(super) fn par_carried_scalar(
     steps: &mut u64,
     step_limit: u64,
 ) -> Option<Result<Vec<FVal>, Stop>> {
-    // Handle (A) single linear/sum/product/affine/wrapping carried var, or (B) Kadane (Tropical + Select).
     if node.carried.len() == 1 {
         let c = &node.carried[0];
         let (wrapping_u32, int_ty) = match &c.rep {
@@ -286,7 +521,11 @@ fn par_linear_carried(
     steps: &mut u64,
     step_limit: u64,
 ) -> Option<Result<Vec<FVal>, Stop>> {
-    let budget = u64::MAX;
+    let budget = step_limit.saturating_sub(*steps);
+    let (ty_lo, ty_hi) = match int_ty {
+        IntTy::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        IntTy::U32 => (0i128, i128::from(u32::MAX)),
+    };
     let guards: Vec<_> = arrays.iter().map(|a| a.borrow()).collect();
     let ro: Vec<ReadArr<'_>> = guards.iter().map(|g| ReadArr::from_elems(g)).collect();
     let ro_slice = ro.as_slice();
@@ -294,21 +533,26 @@ fn par_linear_carried(
     struct LinChunk {
         a: i128,
         b: i128,
-        /// For a == 1 everywhere (pure additive): exact min/max prefix delta.
-        pure_add: bool,
-        min_pref: i128,
-        max_pref: i128,
-        /// For b == 0 everywhere (pure multiplicative): max |a| seen.
-        pure_mul: bool,
-        max_abs_a: i128,
-        /// For general affine: max |a| and max |b| across every step.
-        max_step_a: i128,
-        max_step_b: i128,
+        safe_lo: i128,
+        safe_hi: i128,
+        overflowed: bool,
+        has_guard: bool,
         steps: u64,
-        /// Whether chunk 0 ran concretely.
         concrete_out: Option<ConcreteOut>,
         fallback: bool,
     }
+
+    let make_fallback = |steps: u64| LinChunk {
+        a: 1,
+        b: 0,
+        safe_lo: 1,
+        safe_hi: 0,
+        overflowed: false,
+        has_guard: false,
+        steps,
+        concrete_out: None,
+        fallback: true,
+    };
 
     let p1: Vec<LinChunk> = std::thread::scope(|scope| {
         let handles: Vec<_> = chunks
@@ -329,13 +573,10 @@ fn par_linear_carried(
                         return LinChunk {
                             a: 1,
                             b: 0,
-                            pure_add: true,
-                            min_pref: 0,
-                            max_pref: 0,
-                            pure_mul: true,
-                            max_abs_a: 1,
-                            max_step_a: 1,
-                            max_step_b: 0,
+                            safe_lo: ty_lo,
+                            safe_hi: ty_hi,
+                            overflowed: false,
+                            has_guard: false,
                             steps: st,
                             concrete_out: Some((slots, ev)),
                             fallback: false,
@@ -343,13 +584,9 @@ fn par_linear_carried(
                     }
                     let mut a = 1i128;
                     let mut b = 0i128;
-                    let mut pure_add = true;
-                    let mut pure_mul = true;
-                    let mut min_pref = 0i128;
-                    let mut max_pref = 0i128;
-                    let mut max_abs_a = 1i128;
-                    let mut max_step_a = 1i128;
-                    let mut max_step_b = 0i128;
+                    let mut overflowed = false;
+                    let mut has_guard = false;
+                    let mut bounds = SymBounds::new_lin(ty_lo, ty_hi);
                     let mut local_steps = 0u64;
                     let mut sym_slots: Vec<SymV> = prog
                         .init_scalars
@@ -362,47 +599,24 @@ fn par_linear_carried(
                     for k in ch {
                         sym_slots[ind] = SymV::Concrete(range.at(k));
                         sym_slots[var_slot] = SymV::Lin { a: 1, b: 0 };
+                        bounds.set_lin_state(a, b);
                         for stmt in &prog.stmts[prog.root.clone()] {
                             local_steps += 1;
                             if local_steps > budget {
-                                return LinChunk {
-                                    a,
-                                    b,
-                                    pure_add,
-                                    min_pref,
-                                    max_pref,
-                                    pure_mul,
-                                    max_abs_a,
-                                    max_step_a,
-                                    max_step_b,
-                                    steps: local_steps,
-                                    concrete_out: None,
-                                    fallback: true,
-                                };
+                                return make_fallback(local_steps);
                             }
                             match stmt {
                                 FStmt::Assign { slot, expr } => {
+                                    let mut bnd_opt = Some(&mut bounds);
                                     let Some(v) = eval_sym_expr(
                                         prog,
                                         *expr,
                                         &sym_slots,
                                         ro_slice,
                                         wrapping_u32,
+                                        &mut bnd_opt,
                                     ) else {
-                                        return LinChunk {
-                                            a,
-                                            b,
-                                            pure_add,
-                                            min_pref,
-                                            max_pref,
-                                            pure_mul,
-                                            max_abs_a,
-                                            max_step_a,
-                                            max_step_b,
-                                            steps: local_steps,
-                                            concrete_out: None,
-                                            fallback: true,
-                                        };
+                                        return make_fallback(local_steps);
                                     };
                                     sym_slots[*slot as usize] = v;
                                 }
@@ -414,79 +628,40 @@ fn par_linear_carried(
                                             FStmt::Return { .. }
                                         ) =>
                                 {
-                                    // Early-exit guard (e.g., prefix-20): Pass 2 will evaluate concretely!
+                                    has_guard = true;
                                 }
-                                _ => {
-                                    return LinChunk {
-                                        a,
-                                        b,
-                                        pure_add,
-                                        min_pref,
-                                        max_pref,
-                                        pure_mul,
-                                        max_abs_a,
-                                        max_step_a,
-                                        max_step_b,
-                                        steps: local_steps,
-                                        concrete_out: None,
-                                        fallback: true,
-                                    };
-                                }
+                                _ => return make_fallback(local_steps),
                             }
                         }
                         let (la, lb) = match sym_slots[var_slot] {
                             SymV::Lin { a: la, b: lb } => (la, lb),
                             SymV::Concrete(v) => (0, int_of(v).unwrap_or(0)),
-                            _ => {
-                                return LinChunk {
-                                    a,
-                                    b,
-                                    pure_add,
-                                    min_pref,
-                                    max_pref,
-                                    pure_mul,
-                                    max_abs_a,
-                                    max_step_a,
-                                    max_step_b,
-                                    steps: local_steps,
-                                    concrete_out: None,
-                                    fallback: true,
-                                };
-                            }
+                            _ => return make_fallback(local_steps),
                         };
-                        if la != 1 {
-                            pure_add = false;
-                        }
-                        if lb != 0 {
-                            pure_mul = false;
-                        }
                         if wrapping_u32 {
                             a = (la * a) & 0xFFFF_FFFF;
                             b = (la * b + lb) & 0xFFFF_FFFF;
+                        } else if let (Some(na), Some(nb)) = (
+                            la.checked_mul(a),
+                            la.checked_mul(b).and_then(|v| v.checked_add(lb)),
+                        ) {
+                            a = na;
+                            b = nb;
                         } else {
+                            overflowed = true;
+                            bounds.mark_unsafe();
                             a = sat_mul(la, a);
                             b = sat_mul(la, b).saturating_add(lb);
-                            if pure_add {
-                                min_pref = min_pref.min(b);
-                                max_pref = max_pref.max(b);
-                            }
-                            if pure_mul {
-                                max_abs_a = max_abs_a.max(a.abs());
-                            }
-                            max_step_a = max_step_a.max(a.abs());
-                            max_step_b = max_step_b.max(b.abs());
                         }
                     }
+                    let (safe_lo, safe_hi) = bounds.safe_interval();
                     LinChunk {
                         a,
                         b,
-                        pure_add,
-                        min_pref,
-                        max_pref,
-                        pure_mul,
-                        max_abs_a,
-                        max_step_a,
-                        max_step_b,
+                        safe_lo,
+                        safe_hi,
+                        overflowed,
+                        has_guard,
                         steps: local_steps,
                         concrete_out: None,
                         fallback: false,
@@ -497,61 +672,49 @@ fn par_linear_carried(
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
 
-    if p1.iter().any(|c| c.fallback) {
+    if p1.iter().any(|c| c.fallback || c.overflowed) {
         return None;
     }
 
-    // Check chunk 0 event first!
+    let mut chunk_steps: Vec<u64> = p1.iter().map(|c| c.steps).collect();
+
     let (c0_slots, c0_ev) = p1[0].concrete_out.as_ref()?;
     if let Some((_, stop)) = c0_ev {
+        *steps = steps.saturating_add(chunk_steps[0]);
+        if *steps > step_limit {
+            return Some(Err(Stop::tool("step limit")));
+        }
         return Some(Err(stop.clone().into_stop()));
     }
 
-    // Compute exact seed at entry of every chunk 1..P via O(P) scan!
     let mut seeds = Vec::with_capacity(chunks.len());
     let mut cur_val = int_of(c0_slots[var_slot])?;
     seeds.push(cur_val);
     let mut needs_replay = vec![false; chunks.len()];
-    let (lo_lim, hi_lim) = match int_ty {
-        IntTy::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
-        IntTy::U32 => (0i128, i128::from(u32::MAX)),
-    };
 
     for t in 1..chunks.len() {
-        let seed_t = cur_val;
-        seeds.push(seed_t);
+        seeds.push(cur_val);
         let c = &p1[t];
-        let safe_no_overflow = if wrapping_u32 {
-            true
-        } else if c.pure_add {
-            seed_t + c.min_pref >= lo_lim && seed_t + c.max_pref <= hi_lim
-        } else if c.pure_mul {
-            let prod_lo = seed_t.saturating_mul(c.max_abs_a);
-            let prod_hi = seed_t.saturating_mul(-c.max_abs_a);
-            prod_lo >= lo_lim && prod_lo <= hi_lim && prod_hi >= lo_lim && prod_hi <= hi_lim
-        } else {
-            // General affine: if |seed_t| * max_step_a + max_step_b fits strictly inside i32/u32.
-            let bound = seed_t
-                .abs()
-                .saturating_mul(c.max_step_a)
-                .saturating_add(c.max_step_b);
-            bound <= hi_lim && -bound >= lo_lim
-        };
-        if prog.has_return || !safe_no_overflow {
+        let safe = !prog.has_return && !c.has_guard && c.safe_lo <= cur_val && cur_val <= c.safe_hi;
+        if !safe {
             needs_replay[t] = true;
         }
-        cur_val = if wrapping_u32 {
-            (c.a * seed_t + c.b) & 0xFFFF_FFFF
+        if wrapping_u32 {
+            cur_val = (c.a * cur_val + c.b) & 0xFFFF_FFFF;
         } else {
-            sat_mul(c.a, seed_t).saturating_add(c.b)
-        };
+            let next_val = c.a.checked_mul(cur_val).and_then(|v| v.checked_add(c.b));
+            match next_val {
+                Some(v) if v >= ty_lo && v <= ty_hi => cur_val = v,
+                _ => {
+                    needs_replay[t] = true;
+                    cur_val = cur_val.clamp(ty_lo, ty_hi);
+                }
+            }
+        }
     }
 
-    let any_replay = needs_replay.iter().any(|&r| r);
     let mut final_val = cur_val;
-    let mut total_steps: u64 = p1.iter().map(|c| c.steps).sum();
-
-    if any_replay {
+    if needs_replay.iter().any(|&r| r) {
         let replays: Vec<ReplayOut> = std::thread::scope(|scope| {
             let handles: Vec<_> = (1..chunks.len())
                 .filter(|&t| needs_replay[t])
@@ -574,15 +737,22 @@ fn par_linear_carried(
         });
         drop(guards);
 
-        if let Some((_, _, Some((_, stop)), _)) = replays
+        for (t, _, _, st) in &replays {
+            chunk_steps[*t] = *st;
+        }
+        if let Some((ev_t, _, Some((_, stop)), _)) = replays
             .iter()
             .filter(|(_, _, ev, _)| ev.is_some())
             .min_by_key(|(_, _, ev, _)| ev.as_ref().unwrap().0)
         {
+            let used: u64 = chunk_steps[..=*ev_t].iter().sum();
+            *steps = steps.saturating_add(used);
+            if *steps > step_limit {
+                return Some(Err(Stop::tool("step limit")));
+            }
             return Some(Err(stop.clone().into_stop()));
         }
-        for (t, sl, _, st) in replays {
-            total_steps = total_steps.saturating_add(st);
+        for (t, sl, _, _) in replays {
             if t == chunks.len() - 1 {
                 final_val = int_of(sl[var_slot])?;
             }
@@ -591,7 +761,11 @@ fn par_linear_carried(
         drop(guards);
     }
 
-    let _ = (total_steps, steps, step_limit);
+    let total_steps: u64 = chunk_steps.iter().sum();
+    *steps = steps.saturating_add(total_steps);
+    if *steps > step_limit {
+        return Some(Err(Stop::tool("step limit")));
+    }
 
     let mut final_slots = prog.init_scalars.clone();
     final_slots[var_slot] = match int_ty {

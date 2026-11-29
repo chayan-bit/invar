@@ -564,3 +564,131 @@ fn invalid_worker_counts_are_rejected_before_routing() {
     assert_eq!(result.unwrap(), Value::I32(42));
     assert_eq!(receipt.unwrap()["status"], "routed");
 }
+
+#[test]
+fn parallel_monoid_replays_chunk_with_intermediate_overflow_hazard() {
+    // Net affine delta in later chunks is -1, but intermediate `x + y` overflows i32::MAX.
+    let source = r#"
+fn main() -> i32 {
+    var ys = filled_i32(16384u32, 0);
+    ys[12000u32] = 50000;
+    var x = 2147483647;
+    for i in 0u32..len(ys) {
+        let y = ys[i];
+        x = x + y;
+        x = x - y - 1;
+    }
+    return x;
+}
+"#;
+    let program = invar::mir::lower(&checked(source)).unwrap();
+    let reference = eval::observe(&checked(source), eval::DEFAULT_FUEL).result;
+    assert!(
+        matches!(
+            &reference,
+            Err(EvalError::Trap {
+                category: invar::eval::TrapCategory::IntegerOverflow,
+                ..
+            })
+        ),
+        "expected overflow trap in reference: {reference:?}"
+    );
+    let net =
+        invar::general_net::Net::encode(&program, invar::general_net::Limits::default()).unwrap();
+    let proof = net.verify().unwrap();
+    let form = invar::general_net::normal_form::extract(&net, &proof).unwrap();
+    for workers in [1, 2, 4, 8] {
+        let out = invar::general_net::normal_form::exec::run_bounded_with_workers(
+            &net,
+            &proof,
+            &form,
+            "main",
+            &[],
+            invar::general_net::normal_form::exec::Mutation::None,
+            1_000_000,
+            workers,
+        )
+        .unwrap();
+        assert!(
+            same(&out.result, &reference),
+            "workers={workers}: expected {reference:?}, got {:?}",
+            out.result
+        );
+        let res: Result<Value, EvalError> = Err(engine::run_mir(
+            source.as_bytes(),
+            &program,
+            Engine::CpuParallel,
+            eval::DEFAULT_FUEL,
+            workers,
+            None,
+        )
+        .unwrap_err());
+        assert!(
+            same(&res, &reference),
+            "workers={workers}: engine got {res:?}, expected {reference:?}"
+        );
+    }
+}
+
+#[test]
+fn parallel_fast_lanes_count_statements_against_step_limit() {
+    let source = r#"
+fn main() -> i32 {
+    let xs = filled_i32(16384u32, 1);
+    var acc = 0;
+    for i in 0u32..len(xs) {
+        let v = xs[i];
+        acc = acc + v;
+    }
+    return acc;
+}
+"#;
+    let program = invar::mir::lower(&checked(source)).unwrap();
+    let net =
+        invar::general_net::Net::encode(&program, invar::general_net::Limits::default()).unwrap();
+    let proof = net.verify().unwrap();
+    let form = invar::general_net::normal_form::extract(&net, &proof).unwrap();
+
+    // Budget equal to iteration count must fail because each iteration executes multiple statements.
+    let tight = invar::general_net::normal_form::exec::run_bounded_with_workers(
+        &net,
+        &proof,
+        &form,
+        "main",
+        &[],
+        invar::general_net::normal_form::exec::Mutation::None,
+        16384,
+        4,
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            &tight.result,
+            Err(EvalError::Tool {
+                code: "RESOURCE_LIMIT",
+                ..
+            })
+        ),
+        "expected step limit RESOURCE_LIMIT error, got {:?}",
+        tight.result
+    );
+
+    // With sufficient budget, receipt.steps counts both loop iterations and executed statements.
+    let ok = invar::general_net::normal_form::exec::run_bounded_with_workers(
+        &net,
+        &proof,
+        &form,
+        "main",
+        &[],
+        invar::general_net::normal_form::exec::Mutation::None,
+        100_000,
+        4,
+    )
+    .unwrap();
+    assert_eq!(ok.result.unwrap(), Value::I32(16384));
+    assert!(
+        ok.receipt.steps >= 16384 * 3,
+        "expected >= 49152 steps, got {}",
+        ok.receipt.steps
+    );
+}

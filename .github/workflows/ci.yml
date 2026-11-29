@@ -161,7 +161,7 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.args }}
           INVAR_CORPUS_PART: ${{ matrix.part }}
-        run: eval "cargo-nextest nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --profile ci $NEXTEST_ARGS"
+        run: eval "cargo-nextest nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --extract-to . --extract-overwrite --profile ci $NEXTEST_ARGS"
 
   # aarch64 Linux (#220): the Linux Debug suite above on GitHub's native arm64 runners.
   linux-arm:
@@ -206,7 +206,7 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.args }}
           INVAR_CORPUS_PART: ${{ matrix.part }}
-        run: eval "cargo-nextest nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --profile ci $NEXTEST_ARGS"
+        run: eval "cargo-nextest nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --extract-to . --extract-overwrite --profile ci $NEXTEST_ARGS"
 
   cross-arch-identity:
     name: Cross-arch identity
@@ -309,13 +309,13 @@ jobs:
           path: ${{ runner.temp }}
       - name: Test (default features, prebuilt ci-debug archive)
         run: >-
-          cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap .
+          cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap . --extract-to . --extract-overwrite
           --profile ci ${{ matrix.args }}
           -E 'not test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
       - name: CPU-model corpus test
         if: matrix.corpus
         run: >-
-          cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap .
+          cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap . --extract-to . --extract-overwrite
           --profile ci
           -E 'binary(suite_gnet) & test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
 

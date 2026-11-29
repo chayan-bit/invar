@@ -439,8 +439,14 @@ fn exec_block_rw(
     range: Range<usize>,
     slots: &mut [FVal],
     arrs: &mut [SlotArr<'_>],
+    steps: &mut u64,
+    step_limit: u64,
 ) -> Result<(), Stop> {
     for stmt in &prog.stmts[range] {
+        *steps += 1;
+        if *steps > step_limit {
+            return Err(Stop::tool("step limit"));
+        }
         match stmt {
             FStmt::Assign { slot, expr } => {
                 slots[*slot as usize] = eval_expr(prog, *expr, slots, arrs)?;
@@ -466,7 +472,7 @@ fn exec_block_rw(
                 };
                 let branch = if b { yes.clone() } else { no.clone() };
                 if !branch.is_empty() {
-                    exec_block_rw(prog, branch, slots, arrs)?;
+                    exec_block_rw(prog, branch, slots, arrs, steps, step_limit)?;
                 }
             }
             FStmt::Return { val, .. } => {
@@ -485,8 +491,8 @@ pub(super) fn run_serial_fast(
     prog: &FProg,
     range: LaneRange,
     arrays: &[Array],
-    _steps: &mut u64,
-    _step_limit: u64,
+    steps: &mut u64,
+    step_limit: u64,
 ) -> Result<Vec<FVal>, Stop> {
     let mut slots = prog.init_scalars.clone();
     let mut ro_guards = Vec::new();
@@ -518,7 +524,14 @@ pub(super) fn run_serial_fast(
     let root = prog.root.clone();
     for k in 0..count {
         slots[ind] = range.at(k);
-        exec_block_rw(prog, root.clone(), &mut slots, &mut slot_arrs)?;
+        exec_block_rw(
+            prog,
+            root.clone(),
+            &mut slots,
+            &mut slot_arrs,
+            steps,
+            step_limit,
+        )?;
     }
     Ok(slots)
 }

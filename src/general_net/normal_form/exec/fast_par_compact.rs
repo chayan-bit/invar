@@ -185,7 +185,7 @@ pub(super) fn par_compaction(
         return None;
     }
 
-    let budget = u64::MAX;
+    let budget = step_limit.saturating_sub(*steps);
     let guards: Vec<_> = arrays.iter().map(|a| a.borrow()).collect();
     let ro: Vec<ReadArr<'_>> = guards.iter().map(|g| ReadArr::from_elems(g)).collect();
     let ro_slice = ro.as_slice();
@@ -242,7 +242,10 @@ pub(super) fn par_compaction(
         total_steps += st;
         offsets.push(cur as usize);
     }
-    let _ = (total_steps, steps, step_limit);
+    *steps = steps.saturating_add(total_steps);
+    if *steps > step_limit {
+        return Some(Err(Stop::tool("step limit")));
+    }
 
     // Pass 2: parallel scatter into disjoint mutable slices of target array!
     let ro_guards: Vec<_> = arrays

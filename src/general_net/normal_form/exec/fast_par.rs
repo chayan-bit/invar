@@ -156,7 +156,7 @@ fn par_independent(
     {
         return None;
     }
-    let budget = u64::MAX;
+    let budget = step_limit.saturating_sub(*steps);
     let guards: Vec<_> = arrays.iter().map(|a| a.borrow()).collect();
     let ro: Vec<ReadArr<'_>> = guards.iter().map(|g| ReadArr::from_elems(g)).collect();
     let ro_slice = ro.as_slice();
@@ -201,12 +201,6 @@ fn par_independent(
     });
     drop(guards);
 
-    let _ = (
-        results.iter().map(|r| r.steps).sum::<u64>(),
-        steps,
-        step_limit,
-    );
-
     let first_event = results
         .iter()
         .enumerate()
@@ -214,6 +208,11 @@ fn par_independent(
         .min_by_key(|(_, k, _)| *k);
 
     if let Some((ci, _, fstop)) = first_event {
+        let used: u64 = results[..=ci].iter().map(|r| r.steps).sum();
+        *steps = steps.saturating_add(used);
+        if *steps > step_limit {
+            return Some(Err(Stop::tool("step limit")));
+        }
         let stop = fstop.into_stop();
         if let Stop::Return(v) = stop {
             for r in &results[..=ci] {
@@ -224,6 +223,12 @@ fn par_independent(
             return Some(Err(Stop::Return(v)));
         }
         return Some(Err(stop));
+    }
+
+    let total_steps: u64 = results.iter().map(|r| r.steps).sum();
+    *steps = steps.saturating_add(total_steps);
+    if *steps > step_limit {
+        return Some(Err(Stop::tool("step limit")));
     }
 
     for r in &results {
@@ -381,8 +386,8 @@ fn par_histogram(
     arrays: &[Array],
     node: &LoopNode,
     chunks: &[Range<usize>],
-    _steps: &mut u64,
-    _step_limit: u64,
+    steps: &mut u64,
+    step_limit: u64,
 ) -> Option<Result<Vec<FVal>, Stop>> {
     // Support single small Combine array with addition (i32 checked or u32 wrapping/checked).
     let written: Vec<usize> = prog
@@ -411,7 +416,7 @@ fn par_histogram(
             _ => return None,
         }
     };
-    let budget = u64::MAX;
+    let budget = step_limit.saturating_sub(*steps);
     let guards: Vec<_> = arrays.iter().map(|a| a.borrow()).collect();
     let ro: Vec<ReadArr<'_>> = guards.iter().map(|g| ReadArr::from_elems(g)).collect();
     let ro_slice = ro.as_slice();
@@ -484,7 +489,11 @@ fn par_histogram(
     if outs.iter().any(|o| o.fallback) {
         return None;
     }
-    let _ = outs.iter().map(|o| o.steps).sum::<u64>();
+    let total_steps: u64 = outs.iter().map(|o| o.steps).sum();
+    *steps = steps.saturating_add(total_steps);
+    if *steps > step_limit {
+        return Some(Err(Stop::tool("step limit")));
+    }
 
     // Verify zero intermediate overflow before committing!
     let mut target_guard = arrays[target as usize].borrow_mut();
