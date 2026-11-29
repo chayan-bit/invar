@@ -89,6 +89,7 @@ pub(super) fn run_kadane(
         safe_hi: i64,
         /// Minimum element in chunk (to prove clamp never fires when `min_x >= 0`).
         min_x: i32,
+        pos_count: u64,
         /// Exact steps for chunk 0, or upper bound for chunks 1..P.
         steps_exact: Option<u64>,
         c0_cur: i64,
@@ -124,6 +125,7 @@ pub(super) fn run_kadane(
                                     safe_lo: 1,
                                     safe_hi: 0,
                                     min_x: i32::MIN,
+                                    pos_count: 0,
                                     steps_exact: None,
                                     c0_cur: 0,
                                     c0_best: 0,
@@ -153,6 +155,7 @@ pub(super) fn run_kadane(
                             safe_lo: i64::from(i32::MIN),
                             safe_hi: i64::from(i32::MAX),
                             min_x: 0,
+                            pos_count: 0,
                             steps_exact: Some(used),
                             c0_cur: cur,
                             c0_best: best,
@@ -166,9 +169,13 @@ pub(super) fn run_kadane(
                     let mut safe_lo = i64::from(i32::MIN);
                     let mut safe_hi = i64::from(i32::MAX);
                     let mut min_x = i32::MAX;
+                    let mut pos_count = 0u64;
                     let lo32 = i64::from(i32::MIN);
                     let hi32 = i64::from(i32::MAX);
                     for &x in sub {
+                        if x > 0 {
+                            pos_count += 1;
+                        }
                         if x < min_x {
                             min_x = x;
                         }
@@ -200,6 +207,7 @@ pub(super) fn run_kadane(
                         safe_lo,
                         safe_hi,
                         min_x,
+                        pos_count,
                         steps_exact: None,
                         c0_cur: 0,
                         c0_best: 0,
@@ -217,25 +225,28 @@ pub(super) fn run_kadane(
     let mut cur = outs[0].c0_cur;
     let mut best = outs[0].c0_best;
     let mut total_steps = outs[0].steps_exact?;
-    let mut exact_all = true;
+    let mut replay_chunks: Vec<(usize, i64, i64)> = Vec::new();
 
     for (t, c) in outs.iter().enumerate().skip(1) {
         if !(c.safe_lo <= cur && cur <= c.safe_hi) {
             return None;
         }
         let len = chunks[t].len() as u64;
-        // If every element >= 0 and entry cur >= clamp (strict > when clamp_le), clamp never fires!
+        // When every element >= 0, entry cur stays strictly/non-strictly above clamp,
+        // and cur >= best, the clamp branch never fires and best updates iff x > 0 (or
+        // on every lane when best_ge is true). Otherwise replay the chunk's exact step count.
         let clamp_never = c.min_x >= 0
             && if clamp_le {
                 cur > clamp64
             } else {
                 cur >= clamp64
             };
-        let per_lane = if clamp_never { 4 } else { 5 };
-        if !clamp_never || cur < best {
-            exact_all = false;
+        if clamp_never && cur >= best {
+            let best_updates = if best_ge { len } else { c.pos_count };
+            total_steps = total_steps.saturating_add(len * 3 + best_updates);
+        } else {
+            replay_chunks.push((t, cur, best));
         }
-        total_steps = total_steps.saturating_add(len * per_lane);
         if let Some(ba) = c.best_a {
             best = best.max(cur + ba);
         }
@@ -248,10 +259,40 @@ pub(super) fn run_kadane(
         }
     }
 
+    if !replay_chunks.is_empty() {
+        let extra_steps: u64 = std::thread::scope(|scope| {
+            let handles: Vec<_> = replay_chunks
+                .iter()
+                .map(|&(t, entry_cur, entry_best)| {
+                    let sub = &slice[chunks[t].clone()];
+                    scope.spawn(move || {
+                        let mut c = entry_cur;
+                        let mut b = entry_best;
+                        let mut used = 0u64;
+                        for &x in sub {
+                            c += i64::from(x);
+                            used += 3;
+                            if if clamp_le { c <= clamp64 } else { c < clamp64 } {
+                                c = clamp64;
+                                used += 1;
+                            }
+                            if if best_ge { c >= b } else { c > b } {
+                                b = c;
+                                used += 1;
+                            }
+                        }
+                        used
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .fold(0u64, |acc, h| acc.saturating_add(h.join().unwrap()))
+        });
+        total_steps = total_steps.saturating_add(extra_steps);
+    }
+
     if steps.saturating_add(total_steps) > step_limit {
-        if !exact_all {
-            return None;
-        }
         return Some(Err(Stop::tool("step limit")));
     }
     *steps += total_steps;

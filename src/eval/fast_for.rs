@@ -578,7 +578,7 @@ fn eval_bin(lv: SVal, op: BinaryOp, rv: SVal, span: Span) -> Result<SVal, EvalEr
             BinaryOp::Div if b == 0 => return Err(dz()),
             BinaryOp::Div => SVal::I32(a.checked_div(b).ok_or_else(ov)?),
             BinaryOp::Rem if b == 0 => return Err(dz()),
-            BinaryOp::Rem => SVal::I32(a.checked_rem(b).ok_or_else(ov)?),
+            BinaryOp::Rem => SVal::I32(if a == i32::MIN && b == -1 { 0 } else { a % b }),
             BinaryOp::Eq => SVal::Bool(a == b),
             BinaryOp::Ne => SVal::Bool(a != b),
             BinaryOp::Lt => SVal::Bool(a < b),

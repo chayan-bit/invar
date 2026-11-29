@@ -12,7 +12,7 @@ use crate::{
 
 /// Largest array the reference executor allocates (matches the test oracle
 /// budgets; larger requests are a tool limit, not a source trap).
-pub(super) const MAX_ELEMENTS: usize = crate::array_limits::MAX_LIVE_ELEMENTS;
+pub(super) const MAX_ELEMENTS: usize = crate::array_limits::MAX_ARRAY_LEN;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::general_net::normal_form) enum Elems {
