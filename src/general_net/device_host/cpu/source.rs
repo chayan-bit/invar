@@ -1,7 +1,5 @@
 use super::*;
-pub(super) fn emit(artifact: &compiled::Artifact, symbol: &str) -> Result<String, String> {
-    let mut shim = String::from(
-        r#"
+pub(super) const PCH_PRELUDE: &str = r#"
 #include <barrier>
 #include <thread>
 #include <vector>
@@ -12,6 +10,23 @@ pub(super) fn emit(artifact: &compiled::Artifact, symbol: &str) -> Result<String
 #include <cstring>
 #include <cstdint>
 #include <new>
+"#;
+
+pub(super) fn emit(artifact: &compiled::Artifact, symbol: &str) -> Result<String, String> {
+    let mut shim = String::from(
+        r#"
+#ifndef INVAR_CPU_MODEL_PCH
+#include <barrier>
+#include <thread>
+#include <vector>
+#include <array>
+#include <memory>
+#include <mutex>
+#include <condition_variable>
+#include <cstring>
+#include <cstdint>
+#include <new>
+#endif
 std::barrier group_barrier(32);
 #define __device__
 #define __global__

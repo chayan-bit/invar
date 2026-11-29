@@ -5,6 +5,7 @@
 //! outside its type: an unsound licence fails loudly instead of agreeing by
 //! accident. It is an execution model of the kernel, never a GPU claim.
 
+use sha2::Digest;
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
@@ -56,26 +57,61 @@ impl CpuModel {
         let source = directory.join("model.cpp");
         let binary = directory.join("model");
         std::fs::write(&source, lowering.source()).map_err(|e| e.to_string())?;
-        let compiler = std::env::var_os("CXX").unwrap_or_else(|| "c++".into());
-        let output = Command::new(compiler)
-            .args([
-                "-std=c++17",
-                "-O1",
-                "-DPROOF_CHECK",
-                "-fsanitize=undefined",
-                "-fno-sanitize-recover=all",
-                "-w",
-            ])
-            .arg(&source)
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(format!(
-                "CPU model compile failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
+        const PS_FLAGS: &[&str] = &[
+            "-std=c++17",
+            "-O1",
+            "-DPROOF_CHECK",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
+            "-w",
+        ];
+        let compiler =
+            std::path::PathBuf::from(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
+        let stamp = super::super::cxx_cache::compiler_stamp(&compiler);
+        let code_digest: [u8; 32] = sha2::Sha256::digest(lowering.source().as_bytes()).into();
+        let mut hit = false;
+        if let Some(st) = stamp.as_deref()
+            && let Some(cached) =
+                super::super::cxx_cache::read_cached("path-sum", st, PS_FLAGS, &code_digest, "")
+            && std::fs::write(&binary, &cached).is_ok()
+        {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755));
+            }
+            hit = true;
+        }
+        if !hit {
+            let mut cmd = Command::new(&compiler);
+            cmd.args(PS_FLAGS);
+            if let Some(ld) = super::super::cxx_cache::fast_ld_flag() {
+                cmd.arg(ld);
+            }
+            let output = cmd
+                .arg(&source)
+                .arg("-o")
+                .arg(&binary)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(format!(
+                    "CPU model compile failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            if let Some(st) = stamp.as_deref()
+                && let Ok(bytes) = std::fs::read(&binary)
+            {
+                super::super::cxx_cache::write_cached(
+                    "path-sum",
+                    st,
+                    PS_FLAGS,
+                    &code_digest,
+                    "",
+                    &bytes,
+                );
+            }
         }
         let mut child = Command::new(&binary)
             .stdin(Stdio::piped())

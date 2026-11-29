@@ -2,7 +2,6 @@
 //! opaque native task. Snapshots are validation evidence only: native state is
 //! never imported or restored from caller bytes. Terminal packets go
 //! through the owned-numeric decoder; pending packets never reach it.
-use super::compiler_child::bounded;
 use super::{
     compiled, coverage, oracle, owned_numeric_decode,
     owned_numeric_task::{
@@ -27,7 +26,6 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -179,12 +177,14 @@ fn wrapper(
         .ok_or(Error::Limit)?
         .task_bytes();
     let text = format!(
-        r#"#include <climits>
+        r#"#ifndef INVAR_ABI11_PCH
+#include <climits>
 #include <cstddef>
 #include <cstring>
 #include <memory>
 #include <new>
 #include <type_traits>
+#endif
 {headers}
 namespace {symbol}_private {{
 {body}
@@ -332,8 +332,9 @@ impl Plan {
             message,
             evidence: directory.path.clone(),
         };
-        let (version_ok, version_out, version_err) = bounded(
-            Command::new(&compiler).arg("--version"),
+        let (version_ok, version_out, version_err) = super::cxx_cache::compiler_version(
+            &compiler,
+            compiler_hash,
             &directory.path.join("compiler-version"),
             DEADLINE,
         )
@@ -354,18 +355,15 @@ impl Plan {
             .join(format!("numeric.{}", std::env::consts::DLL_EXTENSION));
         fs::write(&source_path, &text).map_err(io)?;
         fs::write(directory.path.join("prelink.json"), prelink.to_string()).map_err(io)?;
-        let mut command = Command::new(&compiler);
-        command
-            .args(OPTIONS)
-            .arg(if cfg!(target_os = "macos") {
-                "-dynamiclib"
-            } else {
-                "-shared"
-            })
-            .arg(&source_path)
-            .arg("-o")
-            .arg(&library);
-        let compile = bounded(&mut command, &directory.path.join("compiler"), DEADLINE);
+        let compile = super::cxx_cache::compile_abi11(
+            &compiler,
+            OPTIONS,
+            &source_path,
+            text.as_bytes(),
+            &library,
+            &directory.path.join("compiler"),
+            DEADLINE,
+        );
         let (success, stdout, stderr) = compile.map_err(&compile_error)?;
         fs::write(directory.path.join("compiler.stdout"), &stdout).map_err(io)?;
         fs::write(directory.path.join("compiler.stderr"), &stderr).map_err(io)?;
@@ -794,7 +792,9 @@ fn validate(
 
 #[cfg(test)]
 mod tests {
+    use super::super::compiler_child::bounded;
     use super::*;
+    use std::process::Command;
     const SOURCE: &[u8] = b"fn grow(xs:mut Array<f32>)->Unit{let t:Array<f32> = [2.0];xs[0u32]=xs[0u32]*t[0u32];} fn run(n:u32)->Array<f32>{var xs:Array<f32> = [1.0,-0.0];for i in 0u32..n{grow(xs);let gone:Array<i32> = [1];}let ys=move xs;return ys;}";
     fn plan() -> Plan {
         Plan::from_source(

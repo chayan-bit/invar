@@ -18,6 +18,7 @@ pub const UNSUPPORTED_ABI12: &str = "CPU device model: unsupported ABI 12 artifa
 pub struct CpuModel {
     poisoned: bool,
     compiler: PathBuf,
+    use_disk_cache: bool,
 }
 impl Default for CpuModel {
     fn default() -> Self {
@@ -26,6 +27,7 @@ impl Default for CpuModel {
             compiler: std::env::var_os("CXX")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| "c++".into()),
+            use_disk_cache: true,
         }
     }
 }
@@ -34,6 +36,7 @@ impl CpuModel {
         Self {
             poisoned: false,
             compiler: path.into(),
+            use_disk_cache: false,
         }
     }
 }
@@ -81,22 +84,34 @@ impl CpuModel {
         } else {
             Command::new(&self.compiler)
         };
-        command
-            .args([
-                "-std=c++20",
-                "-O1",
-                "-pthread",
-                "-fno-fast-math",
-                "-ffp-contract=off",
-                "-fPIC",
-                "-shared",
-                "-fvisibility=hidden",
-                "-fsanitize=undefined",
-                "-fno-sanitize-recover=all",
-            ])
-            .arg(&source)
-            .arg("-o")
-            .arg(library);
+        const FLAGS: &[&str] = &[
+            "-std=c++20",
+            "-O1",
+            "-pthread",
+            "-fno-fast-math",
+            "-ffp-contract=off",
+            "-fPIC",
+            "-fvisibility=hidden",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
+        ];
+        command.args(FLAGS).arg("-shared");
+        if let Some(ld) = super::super::cxx_cache::fast_ld_flag() {
+            command.arg(ld);
+        }
+        if self.use_disk_cache
+            && let Some(stamp) = super::super::cxx_cache::compiler_stamp(&self.compiler)
+            && let Some(pch_hpp) = super::super::cxx_cache::ensure_pch(
+                &self.compiler,
+                &stamp,
+                FLAGS,
+                "INVAR_CPU_MODEL_PCH",
+                source::PCH_PRELUDE,
+            )
+        {
+            command.arg("-include").arg(pch_hpp);
+        }
+        command.arg(&source).arg("-o").arg(library);
         let evidence = directory.0.join("compiler");
         let failure =
             match super::super::compiler_child::bounded(&mut command, &evidence, COMPILE_WALL) {
@@ -172,18 +187,45 @@ impl Backend for CpuModel {
             .0
             .join(format!("model.{}", std::env::consts::DLL_EXTENSION));
         let digest: [u8; 32] = Sha256::digest(code.as_bytes()).into();
-        let cached = LAST.with_borrow(|last| {
-            last.as_ref()
-                .filter(|(compiler, d, _)| *compiler == self.compiler && *d == digest)
-                .map(|(_, _, image)| image.clone())
-        });
+        let stamp = self
+            .use_disk_cache
+            .then(|| super::super::cxx_cache::compiler_stamp(&self.compiler))
+            .flatten();
+        let cached = LAST
+            .with_borrow(|last| {
+                last.as_ref()
+                    .filter(|(compiler, d, _)| *compiler == self.compiler && *d == digest)
+                    .map(|(_, _, image)| image.clone())
+            })
+            .or_else(|| {
+                stamp.as_deref().and_then(|st| {
+                    super::super::cxx_cache::read_cached(
+                        "cpu-model",
+                        st,
+                        &[],
+                        &digest,
+                        std::env::consts::DLL_EXTENSION,
+                    )
+                })
+            });
         let image = match cached {
             Some(image) => {
                 fs::write(&library, &image).map_err(|e| e.to_string())?;
+                LAST.set(Some((self.compiler.clone(), digest, image.clone())));
                 image
             }
             None => {
                 let image = self.compile(&mut directory, &code, &library)?;
+                if let Some(st) = stamp.as_deref() {
+                    super::super::cxx_cache::write_cached(
+                        "cpu-model",
+                        st,
+                        &[],
+                        &digest,
+                        std::env::consts::DLL_EXTENSION,
+                        &image,
+                    );
+                }
                 LAST.set(Some((self.compiler.clone(), digest, image.clone())));
                 image
             }

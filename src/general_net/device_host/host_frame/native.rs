@@ -4,7 +4,6 @@ use invar_foreign::device::Driver;
 use std::{
     fs,
     path::PathBuf,
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -65,11 +64,13 @@ impl Native {
         let auxiliary = if capsule { "gnet_w" } else { "gnet_u" };
         let code = format!(
             r#"
+#ifndef INVAR_HOST_FRAME_PCH
 #include <array>
 #include <vector>
 #include <cstring>
 #include <new>
 #include <memory>
+#endif
 #define __device__
 #define __global__
 #define __shared__
@@ -110,23 +111,30 @@ extern "C" __attribute__((visibility("default"))) unsigned {symbol}(unsigned cmd
         let library = directory
             .0
             .join(format!("frame.{}", std::env::consts::DLL_EXTENSION));
-        fs::write(&source, code).map_err(|e| Error::Backend(e.to_string()))?;
-        let mut command = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
-        command
-            .args([
-                "-std=c++20",
-                "-O1",
-                "-shared",
-                "-fPIC",
-                "-fvisibility=hidden",
-                "-fno-fast-math",
-                "-ffp-contract=off",
-            ])
-            .arg(&source)
-            .arg("-o")
-            .arg(&library);
-        let (ok, _, err) = super::super::super::compiler_child::bounded(
-            &mut command,
+        const HF_FLAGS: &[&str] = &[
+            "-std=c++20",
+            "-O1",
+            "-fPIC",
+            "-fvisibility=hidden",
+            "-fno-fast-math",
+            "-ffp-contract=off",
+        ];
+        const HF_PRELUDE: &str = "#include <array>
+#include <vector>
+#include <cstring>
+#include <new>
+#include <memory>
+";
+        fs::write(&source, &code).map_err(|e| Error::Backend(e.to_string()))?;
+        let compiler = PathBuf::from(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
+        let (ok, _, err) = super::super::super::cxx_cache::compile_shared_cached(
+            "host-frame",
+            &compiler,
+            HF_FLAGS,
+            Some(("INVAR_HOST_FRAME_PCH", HF_PRELUDE)),
+            &source,
+            code.as_bytes(),
+            &library,
             &directory.0.join("compiler"),
             Duration::from_secs(90),
         )
