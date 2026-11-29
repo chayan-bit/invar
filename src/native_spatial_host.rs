@@ -62,10 +62,9 @@ pub extern "C" fn invar_spatial_v1(
                 .checked_add(length)
                 .filter(|n| *n <= MAX_LIVE_ELEMENTS)
                 .ok_or(2u32)?;
-            runtime.arrays.try_reserve(1).map_err(|_| 3u32)?;
+            let handle = push_array_slot(&mut runtime, Array::Grid(grid))?;
             runtime.live_elements = total;
-            runtime.arrays.push(Some(Array::Grid(grid)));
-            Ok(runtime.arrays.len() as u64)
+            Ok(handle)
         });
         return inserted.unwrap_or_else(|e| tool(e));
     }

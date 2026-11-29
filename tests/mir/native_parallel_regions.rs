@@ -204,7 +204,12 @@ fn region_kernels_are_audited_and_vectorized() {
         assert!(optimized.contains("x i32>"), "{optimized}");
         let vector = match std::env::consts::ARCH {
             "x86_64" => assembly.contains("%ymm") || assembly.contains("%zmm"),
-            _ => assembly.contains(".4s"),
+            _ => {
+                assembly.contains(".4s")
+                    || assembly.contains("z0.s")
+                    || assembly.contains("z1.s")
+                    || assembly.contains(".s, p")
+            }
         };
         assert!(vector, "{assembly}");
     }

@@ -104,8 +104,10 @@ struct Ir<'a> {
 
 include!("native/ir.rs");
 include!("native/floating.rs");
+mod cache;
 mod debug;
 pub(crate) mod export;
+mod fast_ir;
 mod optimize;
 pub mod region;
 pub use debug::{Source as DebugSource, canonical_ir, run_program_debug};
@@ -371,20 +373,44 @@ pub fn link_with_library(
             .join(", ");
         let foreign_source = crate::native_foreign_source::standalone();
         let sort_source = format!("mod invar_sort_cpu {{ {} }}\n", include_str!("sort_cpu.rs"));
-        let host = format!(
-            "{}\n#[allow(dead_code)] mod invar_tc {{ {} }}\n{sort_source}\nconst MAX_ARRAY_LEN: usize = {max_array};\nconst MAX_LIVE_ELEMENTS: usize = {max_live};\nconst NAMES: &[&str] = &[{names}];\nconst BLOBS: &[(&[u8], bool)] = &[{blobs}];\nconst C_LIBRARY: &str = {library:?};\nconst FOREIGN: &[Option<(&str, u32, &[(u32,u32,usize)])>] = &[{foreign}];\n#[cfg(invar_has_foreign)] mod invar_foreign {{ {} }}\n#[allow(dead_code)] mod fsum {{ {} }}\n#[allow(dead_code)] mod extremum {{ {} }}\n{}\n{}\n{}",
+        let invariant_host = format!(
+            "{}\n#[allow(dead_code)] mod invar_tc {{ {} }}\n{sort_source}\nconst MAX_ARRAY_LEN: usize = {max_array};\nconst MAX_LIVE_ELEMENTS: usize = {max_live};\n#[cfg(invar_has_foreign)] mod invar_foreign {{ {} }}\n#[allow(dead_code)] mod fsum {{ {} }}\n#[allow(dead_code)] mod extremum {{ {} }}\n{}\n{}\n{}\n{}",
             include_str!("angle.rs"),
             include_str!("../crates/invar-device/src/tc/reference.rs"),
             foreign_source,
             include_str!("fsum.rs"),
             include_str!("extremum/fold.rs"),
             include_str!("native_host.rs"),
+            include_str!("native_fast_host.rs"),
             include_str!("native_extremum_host.rs"),
             debug::host_source(object.debug.as_deref()),
             max_array = crate::array_limits::MAX_ARRAY_LEN,
             max_live = crate::array_limits::MAX_LIVE_ELEMENTS,
         );
         let has_spatial = object.ir.contains("call i64 @invar_spatial_v1(");
+        if !has_foreign && !has_spatial && object.debug.is_none() {
+            let tiny_host = format!(
+                "{}\nconst MAX_ARRAY_LEN: usize = {max_array};\nconst MAX_LIVE_ELEMENTS: usize = {max_live};\n",
+                include_str!("native_tiny_host.rs"),
+                max_array = crate::array_limits::MAX_ARRAY_LEN,
+                max_live = crate::array_limits::MAX_LIVE_ELEMENTS,
+            );
+            if cache::try_link_cached(
+                &object.ir,
+                &invariant_host,
+                &tiny_host,
+                &object_path,
+                &executable,
+            )? {
+                return publish(&executable, &output).map_err(|failure| match failure.kind() {
+                    std::io::ErrorKind::AlreadyExists => error("native output already exists"),
+                    _ => format!("native output publication failed: {failure}"),
+                });
+            }
+        }
+        let host = format!(
+            "{invariant_host}\nconst NAMES: &[&str] = &[{names}];\nconst BLOBS: &[(&[u8], bool)] = &[{blobs}];\nconst C_LIBRARY: &str = {library:?};\nconst FOREIGN: &[Option<(&str, u32, &[(u32,u32,usize)])>] = &[{foreign}];"
+        );
         let host = if has_spatial {
             // The standalone host has no module files: inline numeric_contract's
             // file submodules (f64 math, ENG-03) where the file declares them.
@@ -438,6 +464,12 @@ pub fn link_with_library(
             .arg("-C")
             .arg("link-arg=-lm")
             .args(debug::host_flags(object.debug.is_some()))
+            .args(if object.debug.is_none() {
+                &["-C", "strip=symbols"][..]
+            } else {
+                &[]
+            })
+            .args(cache::fast_linker_arg().map(|ld| format!("-Clink-arg={ld}")))
             .arg("-o")
             .arg(&executable);
         if has_foreign {
