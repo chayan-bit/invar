@@ -127,6 +127,7 @@ pub(super) struct CompiledFn {
     pub(super) param_slots: Vec<(usize, bool)>,
     pub(super) max_val: usize,
     pub(super) blocks: Vec<CompiledBlock>,
+    pub(super) fast_loops: Vec<Option<super::fast_loop::FastLoop>>,
 }
 
 fn is_scalar_type(ty: &Type) -> bool {
@@ -663,11 +664,13 @@ pub(super) fn compile_function(function: &Function) -> CompiledFn {
         blocks.push(CompiledBlock { ops, term });
     }
 
+    let fast_loops = super::fast_loop::compile_loops(function, &slot_names, max_val, &blocks);
     CompiledFn {
         slot_names,
         slot_owned_default,
         param_slots,
         max_val,
         blocks,
+        fast_loops,
     }
 }
