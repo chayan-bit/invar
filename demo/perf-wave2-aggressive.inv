@@ -1,0 +1,13 @@
+// Wave 2 benchmark: 16.78M-element (2^24) Kadane max-subarray reduction.
+fn main() -> i32 {
+    let xs: Array<i32> = filled_i32(16777216u32, 1);
+    var cur: i32 = 0;
+    var best: i32 = 0;
+    for i in 0u32..16777216u32 {
+        let x: i32 = xs[i];
+        let next: i32 = cur + x;
+        cur = if next > 0 { next } else { 0 };
+        best = if cur > best { cur } else { best };
+    }
+    return best;
+}
