@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! P6(a) (#54): `invar run` executes serial-only programs through the checked
 //! parallel normal form. Every law program of the P1b differential harness
 //! (`law_programs.rs`, shared with the harness so the corpus cannot drift)
@@ -7,7 +6,7 @@
 //! reference evaluator (`eval::run`), at the default fuel and at the exact
 //! fuel boundary.
 
-use crate::law_programs::LAW_PROGRAMS;
+use crate::normal_form::law_programs::LAW_PROGRAMS;
 
 use invar::{
     engine::{self, Engine},

@@ -1,7 +1,6 @@
 //! Issue label GNET-02.
-#![forbid(unsafe_code)]
 
-use crate::language_limits;
+use crate::gnet_net::language_limits;
 
 use general_net::{Limits, Net, oracle};
 use invar::{check, eval, front, general_net, mir};

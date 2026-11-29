@@ -3,7 +3,7 @@
 //! `quantum` transitions until it completes and then checks that one more
 //! resume is a no-op; it prints the header, trace, cleanup and heap words.
 
-use crate::child_deadline;
+use crate::gnet_compiled::child_deadline;
 use invar::general_net::{compiled, oracle};
 use std::{
     fmt::Debug,

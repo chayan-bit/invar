@@ -4,7 +4,7 @@
 //! frontiers; every run is compared word for word with the CPU net oracle.
 #![allow(dead_code)]
 
-use crate::device::{Frontier, Source, agree, config, corpus, drive, reference};
+use super::device::{Frontier, Source, agree, config, corpus, drive, reference};
 use invar::{
     eval::Value,
     front::Type,

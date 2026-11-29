@@ -1,6 +1,6 @@
 //! Issue #256: `for i in lo .. hi step k` counts `ceil((hi - lo) / k)` trips,
 //! the view stride rule, and is the counted loop it desugars to.
-use crate::surface_sugar::{assert_same_program_renamed, first_code};
+use crate::language::surface_sugar::{assert_same_program_renamed, first_code};
 use invar::{check, eval, front};
 
 /// `for i in lo .. hi step k`, spelled out as its desugaring.
@@ -53,13 +53,13 @@ fn trip_counts_follow_the_view_stride_rule_at_the_boundaries() {
              for i in {lo}u32 .. {hi}u32 step {k}u32 {{ seen[n] = i; n += 1u32; }} \
              if n == {count}u32{checks} {{ return 1; }} return 0; }}"
         );
-        crate::engines::agree(&source, 1_000_000, 1);
+        crate::language::engines::agree(&source, 1_000_000, 1);
         if lo <= hi && hi <= 64 {
             let view = format!(
                 "fn main() -> i32 {{ let ys: Array<u32> = filled_u32(64u32, 0u32); \
                  let v = view(ys, {lo}u32, {hi}u32, {k}u32); if len(v) == {count}u32 {{ return 1; }} return 0; }}"
             );
-            crate::engines::agree(&view, 1_000_000, 1);
+            crate::language::engines::agree(&view, 1_000_000, 1);
         }
     }
 }

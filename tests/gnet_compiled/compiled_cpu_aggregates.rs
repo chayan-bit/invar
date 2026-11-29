@@ -1,7 +1,6 @@
 //! Issue label GNET-06.
-#![forbid(unsafe_code)]
 
-use crate::{gnet_words, owned_driver};
+use crate::gnet_compiled::{gnet_words, owned_driver};
 use general_net::{Net, compiled, oracle};
 use invar::{check, eval, front, general_net};
 use std::{fs, path::PathBuf};

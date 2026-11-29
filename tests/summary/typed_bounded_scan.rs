@@ -1,5 +1,4 @@
 //! Issue #6 (M4-07).
-#![forbid(unsafe_code)]
 #[path = "../../test-support/term_oracle.rs"]
 mod term;
 

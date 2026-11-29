@@ -5,11 +5,10 @@
 //! admitted program must agree exactly (status, value, trap category and span,
 //! tool code, source steps and cleanup trace).
 #![cfg(feature = "native")]
-#![forbid(unsafe_code)]
 
-use crate::corpus;
-use crate::corpus_sample;
-use crate::generator;
+use crate::gnet_net::corpus;
+use crate::gnet_net::corpus_sample;
+use crate::gnet_net::generator;
 
 use general_net::{Limits, Net, oracle};
 use invar::{

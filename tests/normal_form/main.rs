@@ -15,7 +15,7 @@ mod task_model;
 #[path = "../../bench/general-net-v01/cpu_tests.rs"]
 mod cpu_tests;
 
-// The `src/*_source.rs` oracles above resolve these through `crate::`.
+// The `src/*_source.rs` oracles above resolve these through `crate::normal_form::`.
 #[allow(unused_imports)]
 use invar::{
     array_limits, budget, check, front, general_net, hex, layout_contract, mir, numeric_contract,

@@ -1,6 +1,4 @@
-#![forbid(unsafe_code)]
-
-use crate::support;
+use crate::normal_form::support;
 
 use invar::{
     eval,

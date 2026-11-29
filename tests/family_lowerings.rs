@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! #54 scope addition: families are lowerings of checked normal-form nodes.
 //! Every recognizer choice on the corpus must be the dispatcher's choice or a
 //! named refusal, every run must equal the reference evaluator, a forged form

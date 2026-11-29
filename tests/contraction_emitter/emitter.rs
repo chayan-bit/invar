@@ -4,9 +4,8 @@
 //! emitted index math, for that sequence and for other verified sequences,
 //! equals the strict oracle bit for bit on zero, one, odd, rectangular,
 //! signed-zero and subnormal shapes. Device rows are not run here.
-#![forbid(unsafe_code)]
 
-use crate::corpus;
+use crate::contraction_emitter::corpus;
 use invar::contraction_source;
 
 use contraction_source::{Contract, DeviceEmission};

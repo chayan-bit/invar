@@ -9,7 +9,7 @@ use invar::numeric_contract::{
 use num_bigint::BigInt;
 use num_rational::BigRational;
 
-use crate::split_mix::Rng;
+use crate::numeric_tiers::split_mix::Rng;
 
 impl Rng {
     fn below(&mut self, n: u64) -> u64 {

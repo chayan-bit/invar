@@ -20,7 +20,6 @@
 //! Unavailable (GPU, not run here): `gpu_cuda::transpose_stencil` under `--features cuda`
 //! (device, driver, transfers, completion and timing on real hardware), device
 //! transpose/stencil runtime execution, and the 4096x4096 device transpose.
-#![forbid(unsafe_code)]
 use invar::{
     check, eval, front,
     transpose_source::host::{self, CpuDevice},

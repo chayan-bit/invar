@@ -9,7 +9,7 @@ use invar::{
 };
 use serde_json::{Value as Json, json};
 
-use crate::{corpus::CORPUS, scratch};
+use crate::mir::{corpus::CORPUS, scratch};
 
 fn lower(source: &str) -> (invar::check::CheckedProgram, mir::Program) {
     let checked = check(parse(source.as_bytes()).unwrap(), true).unwrap();

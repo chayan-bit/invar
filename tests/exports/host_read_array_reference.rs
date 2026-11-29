@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! Read-only host array arguments (HA-1). The independent comparator is the
 //! unchanged in-language call: a source wrapper builds one owner per distinct
 //! host buffer (exact aliases share one owner, as an in-source call passing one

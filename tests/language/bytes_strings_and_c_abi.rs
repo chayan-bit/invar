@@ -2,7 +2,7 @@ use std::process::Command;
 
 use invar::{check, eval, front, mir, mir_eval};
 
-use crate::engines::agree;
+use crate::language::engines::agree;
 
 #[cfg(feature = "native")]
 fn compile_foreign_fixture() -> (std::path::PathBuf, std::path::PathBuf) {

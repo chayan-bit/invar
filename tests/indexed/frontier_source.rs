@@ -1,5 +1,4 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
 use frontier_source::{Budget, Contract, Discovery, Error};
 use invar::frontier_source;
 use invar::{budget, check, eval, front, general_net, mir, mir_eval};
@@ -89,7 +88,7 @@ fn compare_prefixes(p: &check::CheckedProgram, m: &mir::Program, expected: Optio
     } else {
         assert!(matches!(complete.result, Err(eval::EvalError::Trap { .. })));
     }
-    crate::agree_on_every_prefix(p, m, complete.steps_used + 1, "frontier")
+    crate::indexed::agree_on_every_prefix(p, m, complete.steps_used + 1, "frontier")
 }
 fn prefixes(s: &str, expected: Option<i32>) -> u64 {
     let p = checked(s);
@@ -579,7 +578,12 @@ fn gather_scatter_frontier_frozen_alias_negative_and_resource_prefixes() {
             })
         ));
         assert!(complete.cleanup_trace.is_empty());
-        count += crate::agree_on_every_prefix(&p, &m, complete.steps_used + 1, "frontier resource");
+        count += crate::indexed::agree_on_every_prefix(
+            &p,
+            &m,
+            complete.steps_used + 1,
+            "frontier resource",
+        );
     }
     println!(
         "frontier demand/resource source/MIR/net fuel-prefix observations per engine: {count}"

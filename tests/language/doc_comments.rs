@@ -1,6 +1,6 @@
 //! Issue #257: `///` and `//!` doc comments are trivia attached to the item
 //! they document and never change checking, MIR, plans or receipts.
-use crate::surface_sugar::first_code;
+use crate::language::surface_sugar::first_code;
 use invar::{check, engine, front, mir};
 use std::process::Command;
 

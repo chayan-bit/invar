@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! ENG-02 (#59): the in-repo decision procedure for law formulas. Ring
 //! identities are proved by exact polynomial normal forms over `Z` or
 //! `Z/2^32`, and `max`/`min`/`ite` over `Z` by case splits refuted with

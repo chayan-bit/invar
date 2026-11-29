@@ -4,9 +4,8 @@
 //! fragment index math covers every A, B and C element of each atom tile
 //! exactly once and gives results admissible under `tc/reference.rs`.
 //! Device rows are not run here.
-#![forbid(unsafe_code)]
 
-use crate::corpus;
+use crate::contraction_emitter::corpus;
 use invar::contraction_source;
 
 use std::collections::BTreeMap;

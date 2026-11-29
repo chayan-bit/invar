@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! ENG-02 (#59): lifting certificates. Kadane's loop carries `cur` and
 //! `best`; the certificate lifts it with the running sum `s` and the best
 //! non-empty prefix `p`, so chunks combine with the max-subarray join. The
@@ -6,7 +5,7 @@
 //! file: an edited formula, an edited result or solver, a dropped join
 //! candidate, a changed loop, and a state that is not the loop's.
 
-use crate::support;
+use crate::laws_prover::support;
 
 use invar::{
     general_net::regions::{self, Partition},

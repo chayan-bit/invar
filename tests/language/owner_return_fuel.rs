@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 use invar::{
     check, eval, front,
     general_net::{self, oracle},

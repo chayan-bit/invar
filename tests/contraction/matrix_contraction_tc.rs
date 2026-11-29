@@ -3,9 +3,8 @@
 //! the Tensor Core / `simdgroup_matrix` emission from the verified plan, the
 //! exact-sum reference and the amended D5 bound
 //! `|r - exact| <= 2 * K * 2^-23 * sum |a_ik * b_kj|` (decided 2026-10-14).
-#![forbid(unsafe_code)]
 
-use crate::corpus;
+use crate::contraction::corpus;
 use invar::contraction_source;
 
 use contraction_source::{Contract, DeviceEmission, Error};

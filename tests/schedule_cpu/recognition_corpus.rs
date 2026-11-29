@@ -1,6 +1,6 @@
 //! Generated recognition corpus for the M2-05 CPU scheduler fallback.
 use super::cpu_scheduler_fallback::lower;
-use crate::corpus_sample;
+use crate::schedule_cpu::corpus_sample;
 use invar::{eval, schedule};
 
 /// Where a generated program's array comes from.

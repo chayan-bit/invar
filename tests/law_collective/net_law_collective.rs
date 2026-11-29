@@ -1,6 +1,4 @@
-#![forbid(unsafe_code)]
-
-use crate::child_deadline;
+use crate::law_collective::child_deadline;
 use invar::eval::{self, EvalError};
 use invar::general_net::{
     law_collective::{Error, LawRepr, Layout, Representation, cuda, msl},
@@ -51,7 +49,7 @@ fn p8_certificate_boundary_and_word_layout() {
     }
 }
 
-use crate::law_support;
+use crate::law_collective::law_support;
 
 #[test]
 fn p8_l10_l11_refusal_selects_executable_native_fallback() {

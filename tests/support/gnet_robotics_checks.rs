@@ -2,14 +2,14 @@
 //! per output word, exact binary32 replays of the seeded inputs and of the
 //! integer/compaction logic, and the committed Pinocchio references.
 #![allow(dead_code)]
-use crate::robotics::{
+use super::robotics::{
     arm::Arm,
     check64::{self, lcg, rational32, sincos32, stream, unit},
     corpus::Program,
     families,
     model::{self, Model},
 };
-use crate::robotics_corpus::{TOL_COST, TOL_DISTANCE, TOL_FRAME, TOL_JACOBIAN, TOL_MASS};
+use super::robotics_corpus::{TOL_COST, TOL_DISTANCE, TOL_FRAME, TOL_JACOBIAN, TOL_MASS};
 use serde_json::Value as Json;
 use std::path::Path;
 
@@ -455,7 +455,7 @@ fn pointcloud(trig: bool, seed: u32, n: u32, m: u32) -> Vec<f32> {
 
 /// Emitted code with the rename prefix and source spans removed.
 pub fn without_names_and_spans(code: &str) -> String {
-    crate::guard::without_spans(&code.replace(crate::guard::RENAME_PREFIX, ""))
+    super::guard::without_spans(&code.replace(super::guard::RENAME_PREFIX, ""))
 }
 
 /// Variant name of a typed error.

@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 use invar_device::sorting::{Kind, Plan};
 
 #[test]

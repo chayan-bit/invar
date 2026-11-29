@@ -1,5 +1,5 @@
 //! Issue #29 (S1-06).
-use crate::child_deadline;
+use crate::robotics::child_deadline;
 use invar::{front, system};
 
 #[test]

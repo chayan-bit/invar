@@ -389,7 +389,7 @@ fn loader_refuses_changed_library_bytes_and_identity() {
         .arg(&lib)
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&out);
+    crate::gnet_numeric_host::child_deadline::assert_success(&out);
     let hash = file_digest(&lib).unwrap();
     let load = |path: &Path, id| {
         Driver::load(path, hash, id, "invar_fault", vec![], 144 + 64, [4, 4]).map(drop)

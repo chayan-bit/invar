@@ -1,5 +1,4 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
 
 // Parent allocation is required before exporting this isolated source module.
 use indexed_source::{Access, Contract, Error, Family};
@@ -84,7 +83,7 @@ fn observe_prefixes(
         assert!(matches!(complete.result, Err(eval::EvalError::Trap { .. })));
         assert!(complete.cleanup_trace.is_empty());
     }
-    crate::agree_on_every_prefix(p, m, complete.steps_used + 1, &format!("entry={entry}"))
+    crate::indexed::agree_on_every_prefix(p, m, complete.steps_used + 1, &format!("entry={entry}"))
 }
 
 #[test]
@@ -429,7 +428,7 @@ fn gather_scatter_frontier_source_resource_limit_fuel_and_cleanup_prefixes() {
             })
         ));
         assert!(complete.cleanup_trace.is_empty());
-        count += crate::agree_on_every_prefix(
+        count += crate::indexed::agree_on_every_prefix(
             &p,
             &m,
             complete.steps_used + 1,

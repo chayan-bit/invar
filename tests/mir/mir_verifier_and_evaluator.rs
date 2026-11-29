@@ -1,7 +1,7 @@
 //! Issue label M1-01.
 use invar::{check::check, eval, front::parse, mir, mir_eval};
 
-use crate::corpus::CORPUS;
+use crate::mir::corpus::CORPUS;
 
 fn lower(source: &str) -> mir::Program {
     let checked = check(parse(source.as_bytes()).unwrap(), true).unwrap();

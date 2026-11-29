@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use invar::{check, eval, front, ownership};
 use std::{fs, process::Command};
 

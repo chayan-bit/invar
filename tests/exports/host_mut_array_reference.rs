@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! HA-1.1 stage 1: `mut` host array arguments on the copying reference engine.
 //!
 //! The independent comparator is the unchanged in-language call: a wrapper

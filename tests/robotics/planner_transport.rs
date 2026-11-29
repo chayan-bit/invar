@@ -61,7 +61,7 @@ fn exercise<const N: usize>() {
         .arg(&library)
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&compiled);
+    crate::robotics::child_deadline::assert_success(&compiled);
     let yaml = root.join("fixture.yml");
     fs::write(&yaml, "{}").unwrap();
     let names: Vec<_> = (0..N).map(|i| format!("joint{i}")).collect();

@@ -2,8 +2,8 @@
 //! destructuring, parameters and results agree in value, trap and fuel on the
 //! reference, MIR, cpu-parallel and native engines; GNET, the device route
 //! and the export boundary refuse them.
-use crate::loop_control::{agree, checked, parallel};
-use crate::surface_sugar::first_code;
+use crate::language::loop_control::{agree, checked, parallel};
+use crate::language::surface_sugar::first_code;
 use invar::exports::{ExportEngine, ExportError, compile_exports};
 use invar::general_net::{Limits, Net, oracle};
 use invar::{eval, mir};

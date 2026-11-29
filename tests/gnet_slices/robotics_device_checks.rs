@@ -1,6 +1,6 @@
 //! Device checks of two robotics programs of the pinned corpus against the oracle, with explicit compiler budgets.
 
-use crate::support as device;
+use crate::gnet_slices::support as device;
 
 use invar::{
     eval::Value,

@@ -1,6 +1,5 @@
 //! Issue #3 (M4-03).
-#![forbid(unsafe_code)]
-use crate::child_deadline;
+use crate::contraction::child_deadline;
 use contraction_source::{Contract, Emission, Error};
 use invar::contraction_source;
 use invar::{

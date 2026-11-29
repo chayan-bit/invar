@@ -1,6 +1,4 @@
-#![forbid(unsafe_code)]
-
-use crate::entry;
+use crate::gnet_slices::entry;
 
 use invar::{
     eval::Value,

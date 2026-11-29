@@ -1,5 +1,4 @@
 //! Issue label GNET-08.
-#![forbid(unsafe_code)]
 
 use invar::{
     check,

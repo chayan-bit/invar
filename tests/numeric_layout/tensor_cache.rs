@@ -1,5 +1,4 @@
 //! Issue #1 (M4-01).
-#![forbid(unsafe_code)]
 use invar::{
     layout_contract::{LayoutElement, LayoutError, LayoutSpec},
     numeric_contract::{NumericPolicy, PolicyError},

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use invar::{check, eval, front};
 
-use crate::engines::agree;
+use crate::language::engines::agree;
 
 #[test]
 fn generics_and_closures_monomorphized_functions_agree() {

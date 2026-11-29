@@ -1,9 +1,8 @@
-#![forbid(unsafe_code)]
 //! ENG-02 (#59): one loop iteration re-derived from the net as law-formula
 //! terms, the net side of a lifting certificate. Each derived step is checked
 //! against a hand-written form with the in-repo prover.
 
-use crate::support;
+use crate::laws_prover::support;
 
 use invar::{
     general_net::{

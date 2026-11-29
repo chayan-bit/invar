@@ -150,7 +150,7 @@ int main(void) { return 0; }
         .arg(path.join("layout"))
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&result);
+    crate::robotics::child_deadline::assert_success(&result);
     assert!(
         Command::new(path.join("layout"))
             .status()

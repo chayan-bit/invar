@@ -9,7 +9,7 @@ use invar::{
     native::{self, Build, Cpu, Fact, IntervalOp, Operand, Promise},
 };
 
-use crate::scratch;
+use crate::mir::scratch;
 
 fn lower(source: &str) -> mir::Program {
     let checked = check(parse(source.as_bytes()).unwrap(), true).unwrap();

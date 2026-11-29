@@ -1,7 +1,6 @@
 //! Issue label GNET-05.
-#![forbid(unsafe_code)]
 
-use crate::child_deadline;
+use crate::gnet_provenance::child_deadline;
 use invar::{
     eval,
     general_net::{self, Net, compiled::Target, oracle, provenance},

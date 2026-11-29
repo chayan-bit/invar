@@ -3,7 +3,7 @@ use std::process::Command;
 
 use invar::{check, eval, front, mir, mir_eval};
 
-use crate::engines::agree;
+use crate::language::engines::agree;
 
 const MODULES: &str = include_str!("../fixtures/l1_01/modules-forward.inv");
 const RECORD: &str = include_str!("../fixtures/l1_01/record-fields.inv");

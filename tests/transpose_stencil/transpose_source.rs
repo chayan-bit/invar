@@ -1,6 +1,5 @@
 //! Issue #2 (M4-02).
-#![forbid(unsafe_code)]
-use crate::child_deadline;
+use crate::transpose_stencil::child_deadline;
 use invar::{
     check, eval, front,
     general_net::{self, oracle},

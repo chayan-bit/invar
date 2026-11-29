@@ -1,7 +1,6 @@
 //! Issue label GNET-08.
-#![forbid(unsafe_code)]
 
-use crate::{child_deadline, gnet_words};
+use crate::gnet_numeric_host::{child_deadline, gnet_words};
 use invar::{
     check, eval, front,
     general_net::{self, Net, compiled, oracle},

@@ -10,7 +10,7 @@
 //! Issue label GNET-12.
 #![cfg(unix)]
 
-use crate::epoch_model::{self, build, expected, lowered};
+use crate::gnet_device_model::epoch_model::{self, build, expected, lowered};
 
 use invar::{
     eval, front,

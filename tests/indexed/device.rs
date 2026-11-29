@@ -1,5 +1,4 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
 #[path = "../support/m4_05_device.rs"]
 mod corpus;
 use invar::indexed_device::{self, Plan};

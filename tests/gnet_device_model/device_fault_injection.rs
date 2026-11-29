@@ -4,10 +4,9 @@
 //! bodies. `gpu_cuda::general_net_abi5` and `gpu_metal::general_net_abi5` run the same
 //! injection on the actual devices.
 #![cfg(feature = "gnet-fault-injection")]
-#![forbid(unsafe_code)]
 
-use crate::device;
-use crate::parallel;
+use crate::gnet_device_model::device;
+use crate::gnet_device_model::parallel;
 
 use invar::general_net::{
     compiled::{FAULT_HOOK, Fault, Target},

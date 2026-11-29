@@ -50,7 +50,7 @@ fn ros2_target_public_generation_is_deterministic() {
             .arg(&output)
             .output()
             .unwrap();
-        crate::child_deadline::assert_success(&run);
+        crate::robotics::child_deadline::assert_success(&run);
         results.push(generated_files(&output));
     }
     assert_eq!(results[0], results[1]);

@@ -1,6 +1,5 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
-use crate::language_limits;
+use crate::indexed::language_limits;
 
 // Test-local proposal checks, not runtime admission or publication authority.
 // Keep the reviewed source module and shared exports/hooks unchanged.

@@ -1,12 +1,11 @@
-#![forbid(unsafe_code)]
 //! Independent source/MIR recognizers are test oracles only. Agreement is a
 //! strict gate: every recognizer match needs an admission or a named native
 //! refusal derived by production analysis. INVAR_P3_REPORT exports both; no
 //! case-name, source-hash or expected-failure allowlist participates.
 
-use crate::contraction_source;
-use crate::frontier_source;
-use crate::support;
+use crate::normal_form::contraction_source;
+use crate::normal_form::frontier_source;
+use crate::normal_form::support;
 
 use invar::{
     admission, check, eval, front, general_net,

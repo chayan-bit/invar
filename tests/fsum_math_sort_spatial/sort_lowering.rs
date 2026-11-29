@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 use invar::sorting::{KeyKind, argsort_words, sort_words};
 
 fn canonical(bits: u32) -> u32 {

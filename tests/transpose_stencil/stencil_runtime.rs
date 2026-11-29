@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! M4-02 bounded CPU stencil runtime publication (frozen slice). Every run is
 //! compared with the independent AST evaluator on result, steps and cleanup;
 //! published words are additionally checked against native f32 arithmetic

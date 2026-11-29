@@ -1,5 +1,4 @@
 //! Issue label GNET-02.
-#![forbid(unsafe_code)]
 
 use general_net::{Limits, Net, oracle};
 use invar::{check, eval, front, general_net};

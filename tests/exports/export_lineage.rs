@@ -1,5 +1,4 @@
 //! Issue #14 (L1-06).
-#![forbid(unsafe_code)]
 
 use invar::exports::{
     CompiledExports, ExportEngine, ExportError, ExportSignature, ScalarType, ScalarValue,

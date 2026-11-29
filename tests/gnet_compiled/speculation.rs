@@ -1,10 +1,9 @@
 //! Issue label GNET-04.
-#![forbid(unsafe_code)]
 
 #[path = "../support/gnet_speculation.rs"]
 mod speculation_support;
 
-use crate::child_deadline;
+use crate::gnet_compiled::child_deadline;
 use invar::eval;
 use invar::general_net::{Net, compiled, oracle};
 use speculation_support::{limits, lowered, spec, storage};

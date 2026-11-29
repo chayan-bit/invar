@@ -1,7 +1,7 @@
 //! Issue label M1-05.
 use std::collections::BTreeMap;
 
-use crate::term;
+use crate::mir::term;
 
 use invar::{
     check::check,

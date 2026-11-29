@@ -1,5 +1,4 @@
 //! Issue #1 (M4-01).
-#![forbid(unsafe_code)]
 use invar::{
     check, eval, front,
     tensor::host::{self, CpuDevice, CpuWork},

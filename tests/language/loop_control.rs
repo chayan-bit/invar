@@ -1,7 +1,7 @@
 //! Issue #261: `break` and `continue`, with optional loop labels, agree in
 //! value, trap, fuel and cleanup on every engine; a loop that exits early
 //! stays serial unless the net recovers it as a guarded body.
-use crate::surface_sugar::first_code;
+use crate::language::surface_sugar::first_code;
 use invar::general_net::{Limits, Net, oracle};
 use invar::{check, engine, eval, front, mir, mir_eval};
 

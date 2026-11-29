@@ -6,16 +6,15 @@
 //! outputs are checked by default through the ABI13 host-array entry; the
 //! device census needs a GPU and stays ignored.
 //! Regenerate with `INVAR_GNET05_WRITE=1` (validation digests need Release).
-#![forbid(unsafe_code)]
 
-use crate::agree;
-use crate::device;
-use crate::generate;
-use crate::guard;
-use crate::par;
+use crate::gnet05_corpus::agree;
+use crate::gnet05_corpus::device;
+use crate::gnet05_corpus::generate;
+use crate::gnet05_corpus::guard;
+use crate::gnet05_corpus::par;
 #[cfg(any(feature = "metal", feature = "cuda"))]
-use crate::parallel;
-use crate::robotics;
+use crate::gnet05_corpus::parallel;
+use crate::gnet05_corpus::robotics;
 
 use generate::Split;
 #[cfg(any(feature = "metal", feature = "cuda"))]

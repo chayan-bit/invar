@@ -3,7 +3,7 @@
 //! This checks the device lowering of ordinary-source owned continuations; it
 //! is never a GPU, driver, memory-model or performance claim.
 
-use crate::epoch_model::{self, *};
+use crate::gnet_device_model::epoch_model::{self, *};
 
 use invar::{
     eval,

@@ -9,15 +9,14 @@
 //! frozen below before any scoring; that held-out programs cannot reach a
 //! tuning path; and that compiler decisions ignore names, hashes and IDs.
 //! Regenerate with `INVAR_GNET05_WRITE=1` (validation digests need Release).
-#![forbid(unsafe_code)]
 
-use crate::agree;
-use crate::generate;
-use crate::guard;
-use crate::par;
-use crate::parallel;
-use crate::robotics;
-use crate::robotics_checks;
+use crate::gnet05_corpus::agree;
+use crate::gnet05_corpus::generate;
+use crate::gnet05_corpus::guard;
+use crate::gnet05_corpus::par;
+use crate::gnet05_corpus::parallel;
+use crate::gnet05_corpus::robotics;
+use crate::gnet05_corpus::robotics_checks;
 
 use generate::Split;
 use invar::{

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95.0"
 publish = false
+autotests = false
 license.workspace = true
 
 [workspace]
@@ -13,6 +14,8 @@ members = ["crates/invar-cuda", "crates/invar-device", "crates/invar-foreign", "
 license = "Apache-2.0"
 
 [features]
+default = ["system"]
+system = ["dep:jsonschema", "dep:roxmltree", "dep:spdx"]
 native = ["dep:inkwell"]
 cuda = ["invar-cuda/runtime"]
 metal = ["dep:invar-metal"]
@@ -30,11 +33,35 @@ path = "src/main.rs"
 [[bin]]
 name = "invar-sequencer"
 path = "src/bin/invar-sequencer.rs"
+required-features = ["system"]
 
 [[bin]]
 name = "invar-nvrtc"
 path = "src/bin/invar-nvrtc.rs"
 required-features = ["cuda"]
+
+
+[[test]]
+name = "suite_core"
+path = "tests/suite_core.rs"
+
+[[test]]
+name = "suite_gnet"
+path = "tests/suite_gnet.rs"
+
+[[test]]
+name = "byte_budgets"
+path = "tests/byte_budgets/main.rs"
+
+[[test]]
+name = "gpu_cuda"
+path = "tests/gpu_cuda/main.rs"
+required-features = ["cuda"]
+
+[[test]]
+name = "gpu_metal"
+path = "tests/gpu_metal/main.rs"
+required-features = ["metal"]
 
 [dependencies]
 invar-cuda = { path = "crates/invar-cuda" }
@@ -44,18 +71,19 @@ invar-math = { path = "crates/invar-math" }
 invar-metal = { path = "crates/invar-metal", optional = true }
 inkwell = { version = "=0.8.0", default-features = false, features = ["llvm21-1-force-dynamic"], optional = true }
 serde_json = "1.0"
-spdx = "=0.13.5"
-jsonschema = { version = "=0.57.0", default-features = false }
+spdx = { version = "=0.13.5", optional = true }
+jsonschema = { version = "=0.57.0", default-features = false, optional = true }
 num-bigint = "=0.4.8"
 num-rational = "=0.4.2"
 sha2 = "=0.11.0"
-roxmltree = "=0.21.1"
+roxmltree = { version = "=0.21.1", optional = true }
 stacker = "=0.1.25"
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.189"
 
 [dev-dependencies]
+jsonschema = { version = "=0.57.0", default-features = false }
 half = "=2.7.1"
 invar-cuda = { path = "crates/invar-cuda" }
 # tests/diagnostics/dwarf_debug_info.rs reads the native backend's DWARF back.
@@ -85,3 +113,23 @@ debug = 0
 [profile.device-test]
 inherits = "ci-debug"
 opt-level = 3
+
+# Fast, compact dev builds: keep line-tables for backtraces in workspace crates,
+# drop debuginfo and optimize third-party dependencies once (cached by sccache).
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+# Compact, fast release binaries: parallel CGUs + thin LTO + symbol stripping.
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+# Ultra-small release profile (for minimal CLI distribution where size beats raw throughput).
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
