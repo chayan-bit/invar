@@ -76,19 +76,34 @@ fn after_trip(flow: Flow) -> Option<Flow> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CachedInt {
+    I32(i32),
+    U32(u32),
+}
+type FastMap<K, V> =
+    HashMap<K, V, std::hash::BuildHasherDefault<crate::mir_eval::frame::NameHasher>>;
+type FastSet<K> = HashSet<K, std::hash::BuildHasherDefault<crate::mir_eval::frame::NameHasher>>;
+
 struct Scope {
-    values: HashMap<String, Option<Value>>,
+    values: FastMap<String, Option<Value>>,
     order: Vec<String>,
-    borrowed: HashSet<String>,
+    borrowed: FastSet<String>,
 }
 
 impl Scope {
     fn new() -> Self {
         Self {
-            values: HashMap::new(),
+            values: FastMap::default(),
             order: Vec::new(),
-            borrowed: HashSet::new(),
+            borrowed: FastSet::default(),
         }
+    }
+
+    fn clear(&mut self) {
+        self.values.clear();
+        self.order.clear();
+        self.borrowed.clear();
     }
 
     fn bind(&mut self, name: &str, value: Value, borrowed: bool) {
@@ -116,6 +131,7 @@ fn host_index(index: u32, host_max: u64) -> Result<usize, EvalError> {
 
 struct Env {
     scopes: Vec<Scope>,
+    free_scopes: Vec<Scope>,
 }
 
 impl Env {
@@ -130,7 +146,26 @@ impl Env {
         }
         Self {
             scopes: vec![params],
+            free_scopes: Vec::new(),
         }
+    }
+
+    fn push_scope(&mut self) {
+        let scope = self.free_scopes.pop().unwrap_or_else(Scope::new);
+        self.scopes.push(scope);
+    }
+
+    fn set_in_top(&mut self, name: &str, value: Value) -> Result<(), EvalError> {
+        let scope = self
+            .scopes
+            .last_mut()
+            .ok_or_else(|| EvalError::tool("INTERNAL_SCOPE", "missing runtime scope"))?;
+        if let Some(slot) = scope.values.get_mut(name) {
+            *slot = Some(value);
+        } else {
+            scope.bind(name, value, false);
+        }
+        Ok(())
     }
 
     fn slot(&self, name: &str) -> Result<&Value, EvalError> {
@@ -394,15 +429,19 @@ impl Env {
     }
 
     fn pop(&mut self, trace: &mut Vec<CleanupEvent>, live: &mut usize, normal: bool) {
-        if let Some(mut scope) = self.scopes.pop()
-            && normal
-        {
-            for name in scope.order.into_iter().rev() {
-                if let Some(Some(value)) = scope.values.remove(&name)
-                    && !scope.borrowed.contains(&name)
-                {
-                    record_cleanup(trace, live, &name, &value);
+        if let Some(mut scope) = self.scopes.pop() {
+            if normal && !scope.order.is_empty() {
+                for name in scope.order.drain(..).rev() {
+                    if let Some(Some(value)) = scope.values.remove(&name)
+                        && !scope.borrowed.contains(&name)
+                    {
+                        record_cleanup(trace, live, &name, &value);
+                    }
                 }
+            }
+            scope.clear();
+            if self.free_scopes.len() < 16 {
+                self.free_scopes.push(scope);
             }
         }
     }
@@ -459,6 +498,7 @@ struct Evaluator<'a> {
     trace: Vec<CleanupEvent>,
     live_elements: usize,
     pending_result_error: Option<Value>,
+    int_cache: FastMap<usize, CachedInt>,
 }
 
 /// Execute a checked program from `main` with an exact fuel boundary.
@@ -491,6 +531,7 @@ pub fn observe(program: &CheckedProgram, fuel_limit: u64) -> Observation {
             trace: Vec::new(),
             live_elements: 0,
             pending_result_error: None,
+            int_cache: FastMap::default(),
         };
         let result = evaluator.call_user("main", Vec::new());
         Observation {
@@ -561,7 +602,10 @@ mod tests {
 
     #[test]
     fn machine_diagnostics_missing_runtime_scope() {
-        let mut env = super::Env { scopes: Vec::new() };
+        let mut env = super::Env {
+            scopes: Vec::new(),
+            free_scopes: Vec::new(),
+        };
         let error = env.bind("x", super::Value::I32(1)).unwrap_err();
         let document = error.to_diagnostics_json("fixture.inv", b"");
         assert_eq!(document["diagnostics"][0]["code"], "INTERNAL_SCOPE");

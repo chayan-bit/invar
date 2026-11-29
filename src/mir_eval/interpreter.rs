@@ -18,10 +18,13 @@ impl Interpreter<'_> {
         if self.call_depth == MAX_CALL_DEPTH {
             return Err(tool("CALL_DEPTH_LIMIT", "MIR call depth limit exceeded"));
         }
-        let function = self
+        let fn_idx = self
             .program
-            .function(name)
+            .functions
+            .iter()
+            .position(|f| f.name == name)
             .ok_or_else(|| tool("MIR_CALL", "missing verified function"))?;
+        let function = &self.program.functions[fn_idx];
         if args.len() != function.params.len() {
             return Err(tool("MIR_CALL", "invalid call arity"));
         }
@@ -34,8 +37,7 @@ impl Interpreter<'_> {
             .transpose()?;
         let publications = self.used_overrides;
         self.call_depth += 1;
-        let mut frame = Frame::new(function, args);
-        let result = self.blocks(function, &mut frame);
+        let result = self.run_compiled(fn_idx, function, args);
         self.call_depth -= 1;
         match (tc, result) {
             (Some(tc), Ok(value)) if self.used_overrides == publications => tc.finish(value),
@@ -43,6 +45,19 @@ impl Interpreter<'_> {
         }
     }
 
+    pub(super) fn compiled_fn(&mut self, fn_idx: usize, function: &Function) -> Rc<vm::CompiledFn> {
+        if self.compiled.len() <= fn_idx {
+            self.compiled.resize(fn_idx + 1, None);
+        }
+        if let Some(cached) = &self.compiled[fn_idx] {
+            return Rc::clone(cached);
+        }
+        let compiled = Rc::new(vm::compile_function(function));
+        self.compiled[fn_idx] = Some(Rc::clone(&compiled));
+        compiled
+    }
+
+    #[allow(dead_code)]
     fn blocks(&mut self, function: &Function, frame: &mut Frame) -> Result<Value, EvalError> {
         let mut block_id = function.entry;
         let mut definitions = None;
@@ -73,7 +88,7 @@ impl Interpreter<'_> {
                 };
                 match (&instruction.output, value) {
                     (Some((id, _)), Some(value)) => {
-                        frame.values.insert(*id, value);
+                        frame.define(*id, value)?;
                     }
                     (None, None) => {}
                     _ => return Err(tool("MIR_VALUE", "operation output mismatch")),
@@ -94,7 +109,7 @@ impl Interpreter<'_> {
                         .get(*target)
                         .ok_or_else(|| tool("MIR_BLOCK", "missing verified successor"))?;
                     for ((id, _), value) in next.params.iter().zip(values) {
-                        frame.values.insert(*id, value);
+                        frame.define(*id, value)?;
                     }
                     block_id = *target;
                 }

@@ -52,7 +52,7 @@ impl Evaluator<'_> {
     }
 
     fn block(&mut self, block: &Block, env: &mut Env) -> Result<Flow, EvalError> {
-        env.scopes.push(Scope::new());
+        env.push_scope();
         let result = (|| {
             for statement in &block.statements {
                 match self.statement(statement, env)? {
@@ -149,11 +149,11 @@ impl Evaluator<'_> {
                         "invalid checked for bounds",
                     ));
                 };
-                env.scopes.push(Scope::new());
+                env.push_scope();
                 let result = (|| {
                     while i < hi {
                         self.charge()?;
-                        env.bind(name, Value::U32(i))?;
+                        env.set_in_top(name, Value::U32(i))?;
                         if let Some(flow) = after_trip(self.block(body, env)?) {
                             return Ok(flow);
                         }
@@ -179,7 +179,26 @@ impl Evaluator<'_> {
         }
         self.charge()?;
         match &expr.kind {
-            ExprKind::Integer(raw) => self.integer(raw, expr.span),
+            ExprKind::Integer(raw) => {
+                let key = std::ptr::from_ref(expr) as usize;
+                if let Some(&cached) = self.int_cache.get(&key) {
+                    return Ok(match cached {
+                        CachedInt::I32(v) => Value::I32(v),
+                        CachedInt::U32(v) => Value::U32(v),
+                    });
+                }
+                let val = self.integer(raw, expr.span)?;
+                match &val {
+                    Value::I32(v) => {
+                        self.int_cache.insert(key, CachedInt::I32(*v));
+                    }
+                    Value::U32(v) => {
+                        self.int_cache.insert(key, CachedInt::U32(*v));
+                    }
+                    _ => {}
+                }
+                Ok(val)
+            }
             ExprKind::Float(raw) => floating::literal(raw, self.types.get(&expr.span)),
             ExprKind::Bool(value) => Ok(Value::Bool(*value)),
             ExprKind::Text(value) => {

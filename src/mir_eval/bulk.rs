@@ -69,7 +69,7 @@ pub(super) fn live_trips(head: &mir::BasicBlock, condition: ValueId, frame: &Fra
 }
 
 pub(crate) struct LiveLoop<'a> {
-    pub(super) slots: &'a HashMap<String, Slot>,
+    pub(super) slots: &'a frame::Slots,
     pub function: String,
     pub span: Span,
     pub iterations: usize,
@@ -450,8 +450,8 @@ mod hardening_tests {
                 owned: true,
             },
         );
-        frame.values.insert(left, Value::U32(0));
-        frame.values.insert(right, Value::U32(2));
+        frame.define(left, Value::U32(0)).unwrap();
+        frame.define(right, Value::U32(2)).unwrap();
         let live = live_loop(
             function,
             &function.blocks[head],
@@ -552,19 +552,9 @@ mod hardening_tests {
         usize,
         Vec<crate::eval::CleanupEvent>,
     ) {
-        let mut interpreter = Interpreter {
-            program: &reached.program,
-            provider: None,
-            sorts: None,
-            calls: CallHooks::default(),
-            fuel_limit: 1000,
-            steps_used: 17,
-            call_depth: 0,
-            trace: Vec::new(),
-            live_elements: 6,
-            used_overrides: 0,
-            published: Vec::new(),
-        };
+        let mut interpreter = Interpreter::new_plain(&reached.program, 1000);
+        interpreter.steps_used = 17;
+        interpreter.live_elements = 6;
         let function = &reached.program.functions[0];
         let result = interpreter.apply_override(
             function,

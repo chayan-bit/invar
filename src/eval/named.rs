@@ -117,6 +117,7 @@ fn observe_scalar(
             trace: Vec::new(),
             live_elements: 0,
             pending_result_error: None,
+            int_cache: FastMap::default(),
         };
         let result = evaluator.call_user(name, values.into_values());
         Observation {

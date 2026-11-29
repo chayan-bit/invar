@@ -379,7 +379,7 @@ pub(super) fn run(
 }
 
 struct Ctx<'c> {
-    entry: &'c HashMap<String, Val>,
+    entry: &'c super::interp::Vars,
     function: usize,
     induction: &'c str,
     lanes: &'c [Val],

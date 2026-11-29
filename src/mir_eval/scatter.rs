@@ -184,8 +184,8 @@ mod tests {
                 owned: true,
             },
         );
-        frame.values.insert(left, Value::U32(0));
-        frame.values.insert(right, Value::U32(3));
+        frame.define(left, Value::U32(0)).unwrap();
+        frame.define(right, Value::U32(3)).unwrap();
         (frame, head, condition, body, left, right)
     }
     #[test]
@@ -307,10 +307,10 @@ mod tests {
                 5 => Rc::get_mut(&mut completion.payload).unwrap().source_hash[0] ^= 1,
                 6 => Rc::get_mut(&mut completion.payload).unwrap().ticks += 1,
                 7 => {
-                    frame.values.insert(left, Value::U32(1));
+                    frame.define(left, Value::U32(1)).unwrap();
                 }
                 8 => {
-                    frame.values.insert(right, Value::U32(2));
+                    frame.define(right, Value::U32(2)).unwrap();
                 }
                 9 => {
                     Rc::get_mut(&mut Rc::get_mut(&mut completion.payload).unwrap().plan)
@@ -344,6 +344,7 @@ mod tests {
                 live_elements: 8,
                 used_overrides: 0,
                 published: Vec::new(),
+                compiled: Default::default(),
             };
             let error = interpreter
                 .apply_scatter_override(
@@ -444,6 +445,7 @@ mod tests {
                     live_elements: 8,
                     used_overrides: overrides,
                     published: Vec::new(),
+                    compiled: Default::default(),
                 };
                 let error = interpreter
                     .apply_scatter_override(
