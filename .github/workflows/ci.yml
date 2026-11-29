@@ -138,10 +138,10 @@ jobs:
             args: --partition count:4/4 -E 'not test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
           - name: CPU-model corpus 1/2
             part: 1/2
-            args: --test suite_gnet --success-output final -E 'test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
+            args: --success-output final -E 'binary(suite_gnet) & test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
           - name: CPU-model corpus 2/2
             part: 2/2
-            args: --test suite_gnet --success-output final -E 'test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
+            args: --success-output final -E 'binary(suite_gnet) & test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
     env:
       INVAR_CI_PROFILE: debug
     steps:
@@ -161,7 +161,7 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.args }}
           INVAR_CORPUS_PART: ${{ matrix.part }}
-        run: eval "cargo nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --profile ci $NEXTEST_ARGS"
+        run: eval "cargo-nextest nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --profile ci $NEXTEST_ARGS"
 
   # aarch64 Linux (#220): the Linux Debug suite above on GitHub's native arm64 runners.
   linux-arm:
@@ -183,10 +183,10 @@ jobs:
             args: --partition count:4/4 -E 'not test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
           - name: CPU-model corpus 1/2
             part: 1/2
-            args: --test suite_gnet --success-output final -E 'test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
+            args: --success-output final -E 'binary(suite_gnet) & test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
           - name: CPU-model corpus 2/2
             part: 2/2
-            args: --test suite_gnet --success-output final -E 'test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
+            args: --success-output final -E 'binary(suite_gnet) & test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
     env:
       INVAR_CI_PROFILE: debug
     steps:
@@ -206,7 +206,7 @@ jobs:
         env:
           NEXTEST_ARGS: ${{ matrix.args }}
           INVAR_CORPUS_PART: ${{ matrix.part }}
-        run: eval "cargo nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --profile ci $NEXTEST_ARGS"
+        run: eval "cargo-nextest nextest run --archive-file \"$RUNNER_TEMP/nextest.tar.zst\" --workspace-remap . --profile ci $NEXTEST_ARGS"
 
   cross-arch-identity:
     name: Cross-arch identity
@@ -309,15 +309,15 @@ jobs:
           path: ${{ runner.temp }}
       - name: Test (default features, prebuilt ci-debug archive)
         run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap .
+          cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap .
           --profile ci ${{ matrix.args }}
           -E 'not test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
       - name: CPU-model corpus test
         if: matrix.corpus
         run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap .
-          --profile ci --test suite_gnet
-          -E 'test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
+          cargo-nextest nextest run --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap .
+          --profile ci
+          -E 'binary(suite_gnet) & test(=gnet_device_model::device_model::device_model_corpus_cpu_model_agrees_with_oracle)'
 
   windows-gnullvm:
     name: Windows (gnullvm build)
