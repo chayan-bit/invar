@@ -199,66 +199,112 @@ impl Case {
 
 #[test]
 fn model_matches_abi11_every_epoch_and_oracle() {
+    let all_cases = cases();
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 6)
+        .min(all_cases.len().max(1));
+    let queue = std::sync::Mutex::new(all_cases.into_iter().enumerate());
+    type CaseOut = (usize, Vec<(String, u64)>, BTreeSet<i64>);
+    let results: std::sync::Mutex<Vec<CaseOut>> = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            handles.push(
+                std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, || {
+                        loop {
+                            let next = queue.lock().unwrap().next();
+                            let Some((idx, case)) = next else { break };
+                            let l = case.limits();
+                            let net = lowered(case.source);
+                            let (cpu, dev) = case.artifacts(&net);
+                            let want: Vec<_> = case
+                                .roots
+                                .iter()
+                                .map(|root| {
+                                    if case.backend.iter().any(|(n, _)| *n == root[root.len() - 1])
+                                    {
+                                        None
+                                    } else {
+                                        Some(expected(&net, case.entry, &case.args(root, &net), l))
+                                    }
+                                })
+                                .collect();
+                            let name = format!("abi12-{}", case.name);
+                            let model = build(&name, &harness(&cpu, &dev, &case.roots, l));
+                            let mut local_obs = Vec::new();
+                            let mut local_statuses = BTreeSet::new();
+                            for quantum in [1, 17] {
+                                let label = format!("{}-{quantum}", case.name);
+                                let run = model.execute(&label, quantum);
+                                assert_eq!(run.outputs.len(), case.roots.len(), "{label}");
+                                for (lane, root) in case.roots.iter().enumerate() {
+                                    let output = &run.outputs[lane];
+                                    match &want[lane] {
+                                        Some((header, trace)) => {
+                                            assert_eq!(
+                                                &output[..9],
+                                                &header[..],
+                                                "{label} root {lane} {root:x?}"
+                                            );
+                                            assert_eq!(
+                                                &run.traces[lane], trace,
+                                                "{label} root {lane}"
+                                            );
+                                        }
+                                        None => {
+                                            let n = root[root.len() - 1];
+                                            let (_, status) =
+                                                case.backend.iter().find(|(r, _)| *r == n).unwrap();
+                                            assert_eq!(output[0], *status, "{label} root {lane}");
+                                        }
+                                    }
+                                    local_statuses.insert(output[0]);
+                                }
+                                assert!(run.pending.windows(2).all(|w| w[1] <= w[0]), "{label}");
+                                assert_eq!(run.pending.first(), Some(&(case.roots.len() as u64)));
+                                assert_eq!(run.pending.last(), Some(&0));
+                                assert_eq!(run.pending.len() as u64, run.epochs + 1);
+                                if case.name == "special" {
+                                    special_bits(&case.roots, &run.outputs);
+                                }
+                                local_obs.push((label, run.epochs));
+                            }
+                            let invalid: &[u64] = if case.name == "special" {
+                                &[0, 1_000_001]
+                            } else {
+                                &[]
+                            };
+                            for &quantum in invalid {
+                                let run = model
+                                    .execute(&format!("{}-status8-{quantum}", case.name), quantum);
+                                assert_eq!(run.epochs, 1);
+                                assert_eq!(run.pending, [case.roots.len() as u64, 0]);
+                                assert!(run.outputs.iter().all(|o| o[0] == 8 && o[7] == 0));
+                            }
+                            results
+                                .lock()
+                                .unwrap()
+                                .push((idx, local_obs, local_statuses));
+                        }
+                    })
+                    .unwrap(),
+            );
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+    });
+    let mut done = results.into_inner().unwrap();
+    done.sort_by_key(|(idx, _, _)| *idx);
     let mut statuses = BTreeSet::new();
     let mut observed = Vec::new();
-    for case in cases() {
-        let l = case.limits();
-        let net = lowered(case.source);
-        let (cpu, dev) = case.artifacts(&net);
-        let want: Vec<_> = case
-            .roots
-            .iter()
-            .map(|root| {
-                if case.backend.iter().any(|(n, _)| *n == root[root.len() - 1]) {
-                    None
-                } else {
-                    Some(expected(&net, case.entry, &case.args(root, &net), l))
-                }
-            })
-            .collect();
-        let name = format!("abi12-{}", case.name);
-        let model = build(&name, &harness(&cpu, &dev, &case.roots, l));
-        // Sampled schedules: a yield after every step, and a coarse quantum.
-        for quantum in [1, 17] {
-            let label = format!("{}-{quantum}", case.name);
-            let run = model.execute(&label, quantum);
-            assert_eq!(run.outputs.len(), case.roots.len(), "{label}");
-            for (lane, root) in case.roots.iter().enumerate() {
-                let output = &run.outputs[lane];
-                match &want[lane] {
-                    Some((header, trace)) => {
-                        assert_eq!(&output[..9], &header[..], "{label} root {lane} {root:x?}");
-                        assert_eq!(&run.traces[lane], trace, "{label} root {lane}");
-                    }
-                    None => {
-                        let n = root[root.len() - 1];
-                        let (_, status) = case.backend.iter().find(|(r, _)| *r == n).unwrap();
-                        assert_eq!(output[0], *status, "{label} root {lane}");
-                    }
-                }
-                statuses.insert(output[0]);
-            }
-            assert!(run.pending.windows(2).all(|w| w[1] <= w[0]), "{label}");
-            assert_eq!(run.pending.first(), Some(&(case.roots.len() as u64)));
-            assert_eq!(run.pending.last(), Some(&0));
-            assert_eq!(run.pending.len() as u64, run.epochs + 1);
-            if case.name == "special" {
-                special_bits(&case.roots, &run.outputs);
-            }
-            observed.push((label, run.epochs));
-        }
-        // An invalid quantum finishes every lane in one epoch with status 8.
-        let invalid: &[u64] = if case.name == "special" {
-            &[0, 1_000_001]
-        } else {
-            &[]
-        };
-        for &quantum in invalid {
-            let run = model.execute(&format!("{}-status8-{quantum}", case.name), quantum);
-            assert_eq!(run.epochs, 1);
-            assert_eq!(run.pending, [case.roots.len() as u64, 0]);
-            assert!(run.outputs.iter().all(|o| o[0] == 8 && o[7] == 0));
-        }
+    for (_, obs, sts) in done {
+        observed.extend(obs);
+        statuses.extend(sts);
     }
     // Success; overflow, division and index traps; fuel, call-depth,
     // transition, trace and source array-size limits; backend element,

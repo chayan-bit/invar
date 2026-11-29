@@ -32,19 +32,67 @@ fn report(label: &str, tally: &Tally) {
     );
 }
 
+fn run_bounded_parallel<T, R, F>(items: Vec<T>, work: F) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+    F: Fn(T) -> R + Sync,
+{
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 6)
+        .min(items.len().max(1));
+    let queue = std::sync::Mutex::new(items.into_iter().enumerate());
+    let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            handles.push(
+                std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, || {
+                        loop {
+                            let next = queue.lock().unwrap().next();
+                            let Some((idx, item)) = next else { break };
+                            let out = work(item);
+                            results.lock().unwrap().push((idx, out));
+                        }
+                    })
+                    .unwrap(),
+            );
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+    });
+    let mut done = results.into_inner().unwrap();
+    done.sort_by_key(|(idx, _)| *idx);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
 #[test]
 fn c1_fork_join_family_agrees_with_the_net_oracle() {
     support::with_stack(|| {
         let mut rng = Rng(0x0c1_f0e5);
-        let mut total = Tally::default();
-        for index in 0..12 {
+        let jobs: Vec<_> = (0..12)
+            .map(|index| (index, c1_cases(index, &mut rng, 120)))
+            .collect();
+        let per_program = run_bounded_parallel(jobs, |(index, cases)| {
             let admitted = c1(index);
-            let cases = c1_cases(index, &mut rng, 120);
             let oracle = expected(&admitted, &cases);
+            let mut local = Vec::new();
             for (label, plan) in cpu_plans(&admitted.program) {
                 let name = format!("c1-{index:02}-{label}");
                 let tally =
                     differential_against(&name, &admitted, &plan, Mutation::None, &cases, &oracle);
+                local.push((name, tally));
+            }
+            local
+        });
+        let mut total = Tally::default();
+        for group in per_program {
+            for (name, tally) in group {
                 report(&name, &tally);
                 total.add(tally);
             }
@@ -102,26 +150,36 @@ fn long_serial_leaves_are_a_residual_region_that_agrees_with_the_net_oracle() {
 fn generated_trap_heavy_fork_joins_agree_with_the_net_oracle() {
     support::with_stack(|| {
         let mut rng = Rng(0x7a5c_f04c);
-        let mut total = Tally::default();
-        let mut programs = 0;
-        while programs < 24 {
-            let source = generated(&mut rng);
+        let jobs: Vec<_> = (0..24)
+            .map(|programs| {
+                let source = generated(&mut rng);
+                let cases = generated_cases(&mut rng, 160);
+                (programs, source, cases)
+            })
+            .collect();
+        let per_program = run_bounded_parallel(jobs, |(programs, source, cases)| {
             let admitted = match admit(&source) {
                 Ok(admitted) => admitted,
                 Err(refusal) => panic!("generated program refused ({refusal:?}):\n{source}"),
             };
-            let cases = generated_cases(&mut rng, 160);
             let oracle = expected(&admitted, &cases);
+            let mut local = Vec::new();
             for (label, plan) in cpu_plans(&admitted.program) {
                 let name = format!("gen-{programs:02}-{label}");
                 let tally =
                     differential_against(&name, &admitted, &plan, Mutation::None, &cases, &oracle);
+                local.push(tally);
+            }
+            (source, local)
+        });
+        let mut total = Tally::default();
+        for (source, group) in per_program {
+            for tally in group {
                 if !tally.mismatches.is_empty() {
                     eprintln!("{source}");
                 }
                 total.add(tally);
             }
-            programs += 1;
         }
         report("generated total", &total);
         assert!(total.mismatches.is_empty(), "{:#?}", total.mismatches);

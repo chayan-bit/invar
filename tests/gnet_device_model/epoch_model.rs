@@ -355,7 +355,7 @@ pub fn build(name: &str, text: &str) -> Model {
     let exe = dir.join("model");
     fs::write(&cpp, text).unwrap();
     let compiler = PathBuf::from(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
-    let args: Vec<OsString> = [
+    let flags: Vec<OsString> = [
         "-std=c++17",
         "-O1",
         "-g",
@@ -367,25 +367,16 @@ pub fn build(name: &str, text: &str) -> Model {
     ]
     .iter()
     .map(OsString::from)
-    .chain([
-        cpp.into_os_string(),
-        "-o".into(),
-        exe.clone().into_os_string(),
-    ])
     .collect();
-    let o = bounded(
-        &compiler,
-        &args,
-        &[],
-        child_deadline::wall(WALL),
-        CPU_SECONDS,
-    );
-    assert!(
-        o.code == Some(0) && !o.timed_out,
-        "{name}: compiler {} {}",
-        o.summary(),
-        o.stderr
-    );
+    let res = child_deadline::cxx_with_runner(&compiler, &flags, &cpp, &exe, |comp, args| {
+        let o = bounded(comp, args, &[], child_deadline::wall(WALL), CPU_SECONDS);
+        if o.code == Some(0) && !o.timed_out {
+            Ok(())
+        } else {
+            Err(format!("{} {}", o.summary(), o.stderr))
+        }
+    });
+    assert!(res.is_ok(), "{name}: compiler {}", res.unwrap_err());
     Model { dir, exe }
 }
 impl Model {
