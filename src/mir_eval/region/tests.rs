@@ -76,19 +76,7 @@ impl<'p> Machine<'p> {
     fn new(program: &'p mir::Program, name: &str, args: Vec<Value>) -> Self {
         let function = function(program, name);
         Self {
-            interpreter: Interpreter {
-                program,
-                provider: None,
-                sorts: None,
-                calls: CallHooks::default(),
-                fuel_limit: LIMIT,
-                steps_used: 0,
-                call_depth: 0,
-                trace: Vec::new(),
-                live_elements: 0,
-                used_overrides: 0,
-                published: Vec::new(),
-            },
+            interpreter: Interpreter::new_plain(program, LIMIT),
             function,
             frame: Frame::new(function, args),
             block: function.entry,
@@ -106,7 +94,7 @@ impl<'p> Machine<'p> {
                 &mut self.frame,
             )?;
             if let (Some((id, _)), Some(value)) = (&instruction.output, value) {
-                self.frame.values.insert(*id, value);
+                self.frame.define(*id, value)?;
             }
         }
         Ok(())
@@ -119,7 +107,7 @@ impl<'p> Machine<'p> {
                 let values = args.iter().map(|id| self.frame.value(*id).unwrap());
                 let params = &self.function.blocks[*target].params;
                 for ((id, _), value) in params.iter().zip(values.collect::<Vec<_>>()) {
-                    self.frame.values.insert(*id, value);
+                    self.frame.define(*id, value).ok()?;
                 }
                 self.block = *target;
                 None

@@ -3,7 +3,6 @@
 //! independent reference model against the source expectation (CPU net oracle
 //! and reference evaluator) for every adversarial case. Device execution is in
 //! the ignored `gpu_cuda::segmented` and `gpu_metal::segmented` suites.
-#![forbid(unsafe_code)]
 
 #[path = "../support/m4_04_cases.rs"]
 mod cases;

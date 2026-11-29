@@ -1,6 +1,6 @@
 //! Issue #255: `for x in xs { ... }` over an array, a `View` or a `MutView`
 //! is the counted loop over `0u32 .. len(xs)` on every engine.
-use crate::surface_sugar::{assert_same_program_renamed, first_code};
+use crate::language::surface_sugar::{assert_same_program_renamed, first_code};
 
 /// `sugared` against `plain`, whose loops spell the hidden index of the
 /// for-each over `element` as `index`.

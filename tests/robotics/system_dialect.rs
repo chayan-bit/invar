@@ -20,7 +20,7 @@ fn system_dialect_emits_checked_canonical_ir() {
         .args(["system", "ir", FIXTURE])
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&command);
+    crate::robotics::child_deadline::assert_success(&command);
     let ir: serde_json::Value = serde_json::from_slice(&command.stdout).unwrap();
     let schema: serde_json::Value = serde_json::from_str(invar::system::SCHEMA_JSON).unwrap();
     assert!(jsonschema::is_valid(&schema, &ir));

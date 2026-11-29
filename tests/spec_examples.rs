@@ -4,7 +4,6 @@
 //! through the real `invar` binary. Every example listed in `examples/index.json` is run on the
 //! reference evaluator and on each engine it declares. The validators are plain functions so the
 //! negative tests can feed them deliberately broken inputs.
-#![forbid(unsafe_code)]
 
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)] // Issue #6 (M4-07).
+// Issue #6 (M4-07).
 #[path = "../support/summary_source_host.rs"]
 mod reached_host;
 use invar::{

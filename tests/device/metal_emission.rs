@@ -2,7 +2,6 @@
 //! binds the cache key, the probe table agrees with the software binary32 oracle, and
 //! every status word shares one guard encoding. The hardware tests are in
 //! `tests/gpu_metal/f32_contraction.rs`.
-#![forbid(unsafe_code)]
 
 #[path = "../issue_m4_01_device/corpus.rs"]
 mod corpus;

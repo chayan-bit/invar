@@ -7,7 +7,6 @@
 //!
 //! After editing a chapter, `INVAR_SPEC_BLESS=1 cargo test --test spec_budget` rewrites the
 //! generated file, the recorded counts and the size record, then rerun without it.
-#![forbid(unsafe_code)]
 
 use std::{path::PathBuf, process::Command, sync::LazyLock};
 

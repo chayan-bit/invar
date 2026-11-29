@@ -9,7 +9,7 @@ use invar::{
     native::{self, Build, Cpu, Fact, IntervalOp, Operand, Promise},
 };
 
-use crate::scratch;
+use crate::mir::scratch;
 
 fn lower(source: &str) -> mir::Program {
     let checked = check(parse(source.as_bytes()).unwrap(), true).unwrap();
@@ -432,7 +432,12 @@ fn assert_vectorized(object: &native::Object, assembly: &str) {
     );
     let vector_registers = match triple_arch() {
         "x86_64" => assembly.contains("%ymm") || assembly.contains("%zmm"),
-        _ => assembly.contains(".4s"),
+        _ => {
+            assembly.contains(".4s")
+                || assembly.contains("z0.s")
+                || assembly.contains("z1.s")
+                || assembly.contains(".s, p")
+        }
     };
     assert!(vector_registers, "{:?}\n{assembly}", object.machine);
 }

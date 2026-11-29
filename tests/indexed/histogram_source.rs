@@ -1,5 +1,4 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
 
 use invar::budget::ByteBudget;
 use invar::histogram_source::{
@@ -61,7 +60,7 @@ fn observations(p: &check::CheckedProgram, m: &mir::Program, is_trap: bool) -> u
         assert_eq!(complete.result, Ok(eval::Value::I32(7)));
         assert!(!complete.cleanup_trace.is_empty());
     }
-    crate::agree_on_every_prefix(p, m, complete.steps_used + 1, "histogram")
+    crate::indexed::agree_on_every_prefix(p, m, complete.steps_used + 1, "histogram")
 }
 fn prefixes(s: &str, is_trap: bool) -> u64 {
     let p = checked(s);
@@ -407,7 +406,7 @@ fn gather_scatter_frontier_histogram_source_resource_limit_prefixes() {
             })
         ));
         assert!(complete.cleanup_trace.is_empty());
-        count += crate::agree_on_every_prefix(
+        count += crate::indexed::agree_on_every_prefix(
             &p,
             &m,
             complete.steps_used + 1,

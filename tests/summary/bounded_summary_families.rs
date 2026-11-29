@@ -1,5 +1,4 @@
 //! Issue #6 (M4-07).
-#![forbid(unsafe_code)]
 use invar::bounded_summary::{Budget, Error, SummaryFamily, prefixes};
 use std::mem::size_of;
 

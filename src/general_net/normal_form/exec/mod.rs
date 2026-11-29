@@ -23,6 +23,12 @@
 //! violations. [`Mutation`] injects the soundness bugs the differential tests
 //! must catch.
 
+mod fast_eval;
+mod fast_lanes;
+mod fast_par;
+mod fast_par_compact;
+mod fast_par_kadane;
+mod fast_par_monoid;
 mod interp;
 mod lanes;
 mod paths;
@@ -174,6 +180,7 @@ pub(super) struct Machine<'a> {
     depth: usize,
     /// Functions whose law fell back: their nested self calls run in source order.
     serial: Vec<usize>,
+    workers: usize,
 }
 
 impl Machine<'_> {
@@ -245,6 +252,21 @@ pub fn run_bounded(
     mutation: Mutation,
     step_limit: u64,
 ) -> Result<Outcome, Error> {
+    run_bounded_with_workers(net, proof, form, entry, args, mutation, step_limit, 1)
+}
+
+/// [`run_bounded`] with explicit CPU worker parallelism for certified loops.
+#[allow(clippy::too_many_arguments)]
+pub fn run_bounded_with_workers(
+    net: &Net,
+    proof: &Proof,
+    form: &NormalForm,
+    entry: &str,
+    args: &[eval::Value],
+    mutation: Mutation,
+    step_limit: u64,
+    workers: usize,
+) -> Result<Outcome, Error> {
     let partition = regions::partition(net, proof).map_err(Error::Regions)?;
     if partition.fingerprint != form.fingerprint
         || partition.functions.len() != form.functions.len()
@@ -272,6 +294,7 @@ pub fn run_bounded(
         step_limit: step_limit.min(STEP_LIMIT),
         depth: 0,
         serial: Vec::new(),
+        workers: workers.max(1),
     };
     let result = invoke(&mut machine, index, args);
     machine.receipt.steps = machine.steps;

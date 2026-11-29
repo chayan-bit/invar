@@ -4,11 +4,10 @@
 //! group model against the bounded CPU net oracle. The model is never a GPU
 //! claim; `gpu_cuda::general_net_abi5` and `gpu_metal::general_net_abi5` run the same
 //! harness on actual devices.
-#![forbid(unsafe_code)]
 
-use crate::device;
-use crate::executable;
-use crate::parallel;
+use crate::gnet_device_model::device;
+use crate::gnet_device_model::executable;
+use crate::gnet_device_model::parallel;
 
 use device::{Denominator, corpus};
 use invar::general_net::{

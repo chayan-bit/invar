@@ -69,6 +69,7 @@ mod spatial_cell;
 pub mod spec_docs;
 pub mod stencil_source;
 pub mod summary_source;
+#[cfg(feature = "system")]
 pub mod system;
 pub mod tensor;
 pub mod tensor_cache;

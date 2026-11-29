@@ -1,11 +1,10 @@
-#![forbid(unsafe_code)]
 //! ENG-02 (#59): laws beyond the sealed v0.1 catalogue. L8 finite-state maps
 //! and L5 matrix groups above four variables are certified, re-checked by the
 //! independent checker, and executed by the law executor equal to the CPU net
 //! oracle (value or first source-order trap); they stay serial with
 //! `law_cost_uncalibrated` until the cost model is calibrated (#52).
 
-use crate::support;
+use crate::laws_prover::support;
 
 use invar::{
     eval::{self, EvalError},
@@ -21,7 +20,7 @@ use invar::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-use crate::split_mix::Rng;
+use crate::laws_prover::split_mix::Rng;
 
 impl Rng {
     fn below(&mut self, n: u64) -> u64 {

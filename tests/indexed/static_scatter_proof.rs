@@ -1,5 +1,4 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
 use invar::budget::ByteBudget;
 use invar::scatter_proof;
 use invar::{check, eval, front, general_net, mir};
@@ -63,7 +62,7 @@ fn prefixes(s: &str, expected: Option<i32>) -> u64 {
             Err(eval::EvalError::Trap { .. }) | Err(eval::EvalError::Tool { .. })
         ));
     }
-    crate::agree_on_every_prefix(&p, &m, complete.steps_used + 1, "static")
+    crate::indexed::agree_on_every_prefix(&p, &m, complete.steps_used + 1, "static")
 }
 
 #[test]

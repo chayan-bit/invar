@@ -22,6 +22,14 @@ pub(in crate::general_net::normal_form) enum Elems {
 }
 
 impl Elems {
+    pub(super) fn zero(&self) -> Val {
+        match self {
+            Self::I32(_) => Val::I32(0),
+            Self::U32(_) => Val::U32(0),
+            Self::F32(_) => Val::F32(F32Bits::from_bits(0)),
+        }
+    }
+
     pub(super) fn len(&self) -> usize {
         match self {
             Self::I32(v) => v.len(),

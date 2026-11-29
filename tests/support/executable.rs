@@ -30,7 +30,7 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let result = (|| {
         let staged = directory.join("program");
         let mut child = Command::new("/bin/sh")
-            .args(["-c", "umask 077; exec /bin/cat > \"$1\"", "invar-fixture"])
+            .args(["-c", "umask 077; exec cat > \"$1\"", "invar-fixture"])
             .arg(&staged)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

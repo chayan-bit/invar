@@ -1,7 +1,6 @@
 //! Issue label GNET-04.
-#![forbid(unsafe_code)]
 
-use crate::gnet_words;
+use crate::gnet_compiled::gnet_words;
 use invar::{
     eval::Value,
     general_net::{

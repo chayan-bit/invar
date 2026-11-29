@@ -44,6 +44,7 @@ struct Runtime {
     steps: u64,
     depth: usize,
     arrays: Vec<Option<Array>>,
+    fast: Vec<FastArray>,
     live_elements: usize,
     live_views: usize,
     cleanup: Vec<(usize, usize)>,
@@ -55,6 +56,7 @@ thread_local! {
         steps: 0,
         depth: 0,
         arrays: Vec::new(),
+        fast: Vec::new(),
         live_elements: 0,
         live_views: 0,
         cleanup: Vec::new(),
@@ -65,7 +67,7 @@ fn cleanup_json(runtime: &Runtime) -> String {
     runtime
         .cleanup
         .iter()
-        .map(|(name, length)| format!("{{\"name\":{:?},\"length\":{length}}}", NAMES[*name]))
+        .map(|(name, length)| format!("{{\"name\":{:?},\"length\":{length}}}", meta_name(*name)))
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -75,7 +77,7 @@ fn report(status: &str, extra: &str, code: i32) -> ! {
         if let Ok(runtime) = cell.try_borrow() {
             println!(
                 "{{\"schema_version\":3,\"status\":\"{status}\",\"diagnostics\":[],{extra},\"steps_used\":{},\"cleanup_trace\":[{}]}}",
-                runtime.steps,
+                unsafe { invar_steps_v1 },
                 cleanup_json(&runtime)
             );
         } else {
@@ -170,10 +172,10 @@ pub extern "C" fn invar_view_new_v1(handle: u64, start: u64, end: u64, stride: u
             let Some(last) = (len - 1).checked_mul(step).and_then(|offset| origin.checked_add(offset)) else { return Ok(None); };
             if last >= array(&runtime, owner).ok_or(1u32)?.len() as u64 { return Ok(None); }
         }
-        if runtime.live_views >= MAX_LIVE_VIEWS || runtime.arrays.try_reserve(1).is_err() { return Err(3); }
-        runtime.arrays.push(Some(Array::View { owner, start: origin as u32, len: len as u32, stride: step as u32, mutable: mutable == 1 }));
+        if runtime.live_views >= MAX_LIVE_VIEWS { return Err(3); }
+        let handle = push_array_slot(&mut runtime, Array::View { owner, start: origin as u32, len: len as u32, stride: step as u32, mutable: mutable == 1 })?;
         runtime.live_views += 1;
-        Ok(Some(runtime.arrays.len() as u64))
+        Ok(Some(handle))
     });
     match result { Ok(Some(handle)) => handle, Ok(None) => trap(3, span_start, span_end), Err(code) => tool(code) }
 }
@@ -186,6 +188,7 @@ pub extern "C" fn invar_view_drop_v1(handle: u64) {
         let Some(slot) = runtime.arrays.get_mut(handle.wrapping_sub(1) as usize) else { return false; };
         if !matches!(slot, Some(Array::View { .. })) { return false; }
         *slot = None;
+        clear_fast_slot(&mut runtime, handle);
         runtime.live_views -= 1;
         true
     });
@@ -243,8 +246,7 @@ fn new_array(kind: u32, len: usize, fill: i64) -> u64 {
             }
             _ => return Err(1),
         };
-        runtime.arrays.push(Some(array));
-        Ok(runtime.arrays.len() as u64)
+        push_array_slot(&mut runtime, array)
     });
     result.unwrap_or_else(|code| tool(code))
 }
@@ -261,30 +263,21 @@ fn insert_blob(value: Array) -> u64 {
     let result = RUNTIME.with(|cell| {
         let mut runtime = cell.borrow_mut();
         if length > 1_048_576 || runtime.live_elements.checked_add(length).is_none_or(|used| used > MAX_LIVE_ELEMENTS) { return Err(2); }
-        runtime.arrays.try_reserve(1).map_err(|_| 3u32)?;
+        let handle = push_array_slot(&mut runtime, value)?;
         runtime.live_elements += length;
-        runtime.arrays.push(Some(value));
-        Ok(runtime.arrays.len() as u64)
+        Ok(handle)
     });
     result.unwrap_or_else(|code| tool(code))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn invar_tick_v1() {
-    RUNTIME.with(|cell| {
-        let mut runtime = cell.borrow_mut();
-        if runtime.steps == runtime.fuel {
-            let fuel = runtime.fuel;
-            let steps = runtime.steps;
-            drop(runtime);
-            report(
-                "evaluation_limit",
-                &format!("\"fuel_limit\":{fuel},\"steps_used_at_limit\":{steps}"),
-                4,
-            );
+    unsafe {
+        if invar_steps_v1 == invar_fuel_v1 {
+            invar_fuel_exhausted_v1();
         }
-        runtime.steps += 1;
-    });
+        invar_steps_v1 += 1;
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -331,10 +324,10 @@ pub extern "C" fn invar_array_new_v1(kind: u32, len: u32) -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn invar_blob_new_v1(id: u32) -> u64 {
-    let Some((bytes, text)) = BLOBS.get(id as usize) else { tool(1); };
+    let Some((bytes, text)) = meta_blob(id as usize) else { tool(1); };
     if bytes.len() > 1_048_576 { tool(1); }
     let bytes = copy_blob(bytes).unwrap_or_else(|code| tool(code));
-    let value = if *text {
+    let value = if text {
         let Ok(text) = String::from_utf8(bytes) else { tool(1); };
         Array::Text(text)
     } else {
@@ -614,6 +607,7 @@ fn drop_owned(runtime: &mut Runtime, handle: u64) -> Result<usize, u32> {
     while let Some(handle) = pending.pop() {
         let object = runtime.arrays.get_mut(handle.wrapping_sub(1) as usize)
             .and_then(Option::take).ok_or(1u32)?;
+        clear_fast_slot(runtime, handle);
         if matches!(object, Array::View { .. }) { return Err(1); }
         total = total.checked_add(object.len()).ok_or(3u32)?;
         runtime.live_elements = runtime.live_elements.checked_sub(object.len()).ok_or(1u32)?;
@@ -637,7 +631,7 @@ pub extern "C" fn invar_array_drop_v1(handle: u64, name: u32) {
     }
     let result = RUNTIME.with(|cell| {
         let mut runtime = cell.borrow_mut();
-        if name as usize >= NAMES.len() {
+        if name as usize >= meta_name_len() {
             return Err(1);
         }
         if runtime.cleanup.len() == MAX_CLEANUP_EVENTS {
@@ -650,25 +644,13 @@ pub extern "C" fn invar_array_drop_v1(handle: u64, name: u32) {
     result.unwrap_or_else(|code| tool(code));
 }
 
+#[cfg(not(invar_cached_host))]
 fn main() {
     let fuel = std::env::args()
         .nth(1)
         .map(|arg| arg.parse::<u64>().ok())
         .unwrap_or(Some(1_000_000));
-    let Some(fuel) = fuel.filter(|fuel| *fuel > 0) else {
-        eprintln!("expected positive fuel argument");
-        process::exit(2);
-    };
-    RUNTIME.with(|cell| cell.borrow_mut().fuel = fuel);
-    std::hint::black_box(invar_debug_render_v1 as extern "C" fn(u64, u32) -> *const u8);
-    // SAFETY: `invar_entry_v1` is emitted with this exact C signature and
-    // LLVM-verified before linking. Every callback has a fixed ABI version.
-    let value = unsafe { invar_entry_v1() } as i32;
-    report(
-        "ok",
-        &format!("\"result\":{{\"type\":\"i32\",\"value\":{value}}}"),
-        0,
-    );
+    run_host_with_fuel(fuel);
 }
 
 // Standalone sort ABI: word representation is selected from verified MIR,
@@ -708,7 +690,7 @@ pub extern "C" fn invar_sort_v1(op: u32, kind: u32, keys: u64, other: u64, start
         let handle=new_array(2,indices.len(),0);
         RUNTIME.with(|cell| {
             let mut runtime=cell.borrow_mut();
-            if let Some(Array::U32(v))=array_mut(&mut runtime,handle) { *v=indices; } else { drop(runtime);tool(1); }
+            if let Some(Array::U32(v))=array_mut(&mut runtime,handle) { *v=indices; sync_fast_slot(&mut runtime, handle); } else { drop(runtime);tool(1); }
         });
         return handle;
     }
@@ -717,7 +699,7 @@ pub extern "C" fn invar_sort_v1(op: u32, kind: u32, keys: u64, other: u64, start
     fn write(runtime:&mut Runtime,handle:u64,words:Vec<u32>)->Result<(),Error> {
         match array_mut(runtime,handle).ok_or(Error::Internal)? {
             Array::I32(v) if v.len()==words.len()=>{for (v,word) in v.iter_mut().zip(words) {*v=word as i32;}},
-            Array::U32(v) if v.len()==words.len()=>*v=words,
+            Array::U32(v) if v.len()==words.len()=>{*v=words; sync_fast_slot(runtime, handle);},
             _=>return Err(Error::Internal),
         }
         Ok(())
@@ -757,6 +739,7 @@ pub extern "C" fn invar_tc_reference_v1(a: u64, b: u64, rows: u64, inner: u64, c
         let Some(Some(Array::U32(out))) = output.checked_sub(1).and_then(|n| usize::try_from(n).ok()).and_then(|n| runtime.arrays.get_mut(n)) else { return Err(1); };
         if out.len() != values.len() { return Err(1); }
         *out = values;
+        sync_fast_slot(&mut runtime, output);
         Ok(())
     });
     if let Err(code) = result { tool(code); }

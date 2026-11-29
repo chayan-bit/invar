@@ -1,5 +1,4 @@
 //! Issue #1 (M4-01).
-#![forbid(unsafe_code)]
 use invar::{check, eval, front, mir, mir_eval, tensor};
 #[path = "../issue_m4_01_device/ops.rs"]
 mod ops;

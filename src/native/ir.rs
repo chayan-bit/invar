@@ -79,6 +79,9 @@ impl Ir<'_> {
         let good = self.fresh("ok");
         self.line(format!("br i1 {predicate}, label %{bad}, label %{good}"));
         self.label(&bad);
+        if !self.exporting {
+            fast_ir::emit_flush_steps_to_global(self);
+        }
         self.line(format!(
             "call void @invar_trap_v1(i32 {category}, i32 {start}, i32 {end})"
         ));
@@ -96,6 +99,9 @@ impl Ir<'_> {
         let good = self.fresh("ok");
         self.line(format!("br i1 {predicate}, label %{bad}, label %{good}"));
         self.label(&bad);
+        if !self.exporting {
+            fast_ir::emit_flush_steps_to_global(self);
+        }
         self.line(format!("call void @invar_tool_v1(i32 {code})"));
         if self.exporting {
             self.line("ret { i32, i64 } { i32 1, i64 0 }");
@@ -162,7 +168,7 @@ impl Ir<'_> {
                 if self.exporting {
                     self.checked_helper("invar_tick_v1");
                 } else {
-                    self.line("call void @invar_tick_v1()");
+                    fast_ir::emit_ticks_coalesced(self, 1);
                 }
             }
             Operation::I32(value) => result = Some(value.to_string()),
@@ -470,12 +476,13 @@ impl Ir<'_> {
             Operation::Index { array, index } => {
                 let array = self.load(*array);
                 let index = self.load(*index);
-                let (start, end) = self.site(at)?;
-                let value = self.tmp();
-                self.line(format!(
-                    "{value} = call i64 @invar_array_index_v1(i64 {array}, i64 {index}, i32 {start}, i32 {end})"
-                ));
-                result = Some(value);
+                result = Some(fast_ir::emit_index_inline(
+                    self,
+                    &array,
+                    &index,
+                    output.map(|(_, ty)| ty),
+                    at,
+                )?);
             }
             Operation::Length(name) if self.exporting => {
                 let slot = self.local(name)?;
@@ -492,12 +499,9 @@ impl Ir<'_> {
             Operation::Length(name) => {
                 let slot = self.local(name)?;
                 let handle = self.tmp();
-                let length = self.tmp();
                 self.line(format!("{handle} = load i64, ptr %s{slot}"));
-                self.line(format!(
-                    "{length} = call i64 @invar_array_len_v1(i64 {handle})"
-                ));
-                result = Some(length);
+                let local_ty = function.locals.get(name).map(|l| &l.ty);
+                result = Some(fast_ir::emit_length_inline(self, &handle, local_ty));
             }
             Operation::Call { name, args } => {
                 let arg_types = args.iter().map(|id| self.value_types.get(id).cloned()).collect::<Vec<_>>();
@@ -715,9 +719,8 @@ impl Ir<'_> {
                     ));
                     self.propagate_status(&status);
                 } else {
-                    self.line(format!(
-                        "call void @invar_array_store_v1(i64 {handle}, i64 {index}, i64 {value}, i32 {start}, i32 {end})"
-                    ));
+                    let local_ty = function.locals.get(name).map(|l| &l.ty);
+                    fast_ir::emit_store_index_inline(self, &handle, &index, &value, local_ty, at)?;
                 }
             }
             Operation::Drop(names) => {
@@ -767,6 +770,9 @@ impl Ir<'_> {
                 if crate::contraction_source::mir_is_tc(function) {
                     if self.exporting || function.params.len() != 5 { return Err(error("TC native signature/export is unsupported")); }
                     self.line(format!("call void @invar_tc_reference_v1(i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 {result})"));
+                }
+                if !self.exporting {
+                    fast_ir::emit_flush_steps_to_global(self);
                 }
                 for name in cleanup {
                     self.cleanup(function, name)?;

@@ -13,7 +13,7 @@ use crate::{
 
 mod bulk;
 mod f32_source;
-mod frame;
+pub(crate) mod frame;
 pub(crate) mod gather;
 pub(crate) mod histogram;
 mod interpreter;
@@ -26,6 +26,8 @@ mod summary;
 mod tensor;
 mod transpose;
 mod values;
+mod vm;
+mod vm_exec;
 pub(crate) use bulk::{LiveLoop, LoopOverride};
 use bulk::{live_loop, live_trips};
 use frame::{Frame, Slot, copied, park, record_cleanup};
@@ -70,6 +72,27 @@ struct Interpreter<'a> {
     /// One entry per plan the provider offered, in offer order: whether MIR
     /// published it. A plan whose publication ended the run is recorded too.
     published: Vec<bool>,
+    compiled: Vec<Option<Rc<vm::CompiledFn>>>,
+}
+
+impl<'a> Interpreter<'a> {
+    #[cfg(test)]
+    pub(crate) fn new_plain(program: &'a mir::Program, fuel_limit: u64) -> Self {
+        Self {
+            program,
+            provider: None,
+            sorts: None,
+            calls: CallHooks::default(),
+            fuel_limit,
+            steps_used: 0,
+            call_depth: 0,
+            trace: Vec::new(),
+            live_elements: 0,
+            used_overrides: 0,
+            published: Vec::new(),
+            compiled: Default::default(),
+        }
+    }
 }
 
 /// Run verified MIR with the same source step convention as the M0 evaluator.
@@ -191,6 +214,7 @@ pub(crate) fn observe_hooks<'a>(
                 live_elements: 0,
                 used_overrides: 0,
                 published: Vec::new(),
+                compiled: Default::default(),
             };
             let result = interpreter.call("main", Vec::new());
             (
@@ -267,10 +291,11 @@ mod diagnostic_tests {
             live_elements: 0,
             used_overrides: 0,
             published: Vec::new(),
+            compiled: vec![None; program.functions.len()],
         };
         errors.push(interpreter.call("missing", Vec::new()).unwrap_err());
         errors.push(interpreter.call("main", Vec::new()).unwrap_err());
-        frame.values.insert(0, Value::U32(u32::MAX));
+        frame.define(0, Value::U32(u32::MAX)).unwrap();
         errors.push(
             interpreter
                 .operation(

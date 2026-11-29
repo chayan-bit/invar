@@ -7,7 +7,7 @@ use invar::{check, eval, front, mir, mir_eval, schedule};
 
 const FUEL: u64 = 50_000_000;
 
-use crate::split_mix::Rng;
+use crate::numeric_tiers::split_mix::Rng;
 
 /// A source expression with exactly the value `x` (NaN as the class).
 fn literal(x: F) -> String {

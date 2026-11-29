@@ -1,4 +1,4 @@
-use crate::child_deadline; // Issue #2 (M4-02).
+use crate::transpose_stencil::child_deadline; // Issue #2 (M4-02).
 
 use invar::{
     check, eval, front,

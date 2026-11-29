@@ -1,9 +1,8 @@
-#![forbid(unsafe_code)]
 //! ABI11 owned-numeric continuations: real emitted C++ under UBSan compared
 //! word-for-word across quanta and against the independent graph oracle.
 //! Issue label GNET-11.
 
-use crate::{child_deadline, gnet_words};
+use crate::gnet_numeric_host::{child_deadline, gnet_words};
 
 use invar::{
     check, eval, front,

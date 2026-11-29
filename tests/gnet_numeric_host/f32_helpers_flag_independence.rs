@@ -7,7 +7,7 @@
 //! no NVRTC, CUDA driver or GPU, and no ABI or target admission change.
 #![cfg(unix)]
 
-use crate::child_deadline;
+use crate::gnet_numeric_host::child_deadline;
 
 use invar::{
     general_net::{compiled, provenance},

@@ -18,9 +18,12 @@ use crate::{
     },
 };
 
+pub(super) type Vars =
+    HashMap<String, Val, std::hash::BuildHasherDefault<crate::mir_eval::frame::NameHasher>>;
+
 pub(super) struct Frame {
     pub function: usize,
-    pub vars: HashMap<String, Val>,
+    pub vars: Vars,
     /// Set while this frame executes one lane of a law loop.
     pub lane: Option<Box<lanes::Lane>>,
     /// L19: the first loop's lanes, waiting for the fused second loop.
@@ -30,7 +33,7 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    pub(super) fn new(function: usize, vars: HashMap<String, Val>) -> Self {
+    pub(super) fn new(function: usize, vars: Vars) -> Self {
         Self {
             function,
             vars,

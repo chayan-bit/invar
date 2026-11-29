@@ -3,7 +3,6 @@
 //! from a default 2 MiB thread, in Debug and Release. This includes a recursive call
 //! nested at the checked maximum expression height in every frame, and every
 //! root entry (main, named scalar exports, host calls) and the scheduler entry.
-#![forbid(unsafe_code)]
 
 use invar::{
     check,

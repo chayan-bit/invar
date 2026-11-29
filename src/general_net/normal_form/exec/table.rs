@@ -3,8 +3,6 @@
 //! in an event maps its state to `None`; the lane replay from the scanned
 //! prefix then meets that event in source order if the prefix reaches it.
 
-use std::collections::HashMap;
-
 use super::{
     Stop,
     rep::Elem,
@@ -13,7 +11,7 @@ use super::{
 use crate::general_net::normal_form::{Guard, Rep, RepExpr, fsm::MAX_STATES};
 
 /// `S = len(table) / stride` of a table in `vars`.
-fn state_count(vars: &HashMap<String, Val>, table: &str, stride: u32) -> Option<usize> {
+fn state_count(vars: &super::interp::Vars, table: &str, stride: u32) -> Option<usize> {
     match vars.get(table) {
         Some(Val::Arr(array)) => Some(array.borrow().len() / usize::try_from(stride).ok()?),
         _ => None,
@@ -22,7 +20,7 @@ fn state_count(vars: &HashMap<String, Val>, table: &str, stride: u32) -> Option<
 }
 
 /// `S` of an L8 group at loop entry; `None` for other representations.
-pub(super) fn states(rep: &Rep, entry: &HashMap<String, Val>) -> Result<Option<u32>, Stop> {
+pub(super) fn states(rep: &Rep, entry: &super::interp::Vars) -> Result<Option<u32>, Stop> {
     let Rep::Lifted(RepExpr::FunctionTable { table, stride }) = rep else {
         return Ok(None);
     };
@@ -32,7 +30,7 @@ pub(super) fn states(rep: &Rep, entry: &HashMap<String, Val>) -> Result<Option<u
 }
 
 /// [`Guard::StateTable`] at loop entry: the seed and every entry are states.
-pub(super) fn admits(vars: &HashMap<String, Val>, guard: &Guard) -> bool {
+pub(super) fn admits(vars: &super::interp::Vars, guard: &Guard) -> bool {
     let Guard::StateTable {
         table,
         stride,

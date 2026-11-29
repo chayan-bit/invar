@@ -141,7 +141,7 @@ fn an_assert_runs_its_condition_then_traps_in_source_trap_order() {
     // A true assert costs its statement, the call and its condition.
     let with = r#"fn main() -> i32 { let x: i32 = 1; assert(x == 1, "one"); return x; }"#;
     let without = "fn main() -> i32 { let x: i32 = 1; return x; }";
-    let steps = |source| crate::engines::agree(source, 1_000, 1).steps_used;
+    let steps = |source| crate::language::engines::agree(source, 1_000, 1).steps_used;
     assert_eq!(
         steps(with),
         steps(without) + 5,

@@ -1,6 +1,5 @@
 //! Exact M5-02 corpus gaps, qualified against GNET-01/02 rather than its older
 //! main base. Keep source bytes and hand-derived results tied to that receipt.
-#![forbid(unsafe_code)]
 
 use invar::{
     check,

@@ -1,5 +1,4 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
 use invar::{
     check, eval, front, general_net,
     histogram_source::{Budget, host},

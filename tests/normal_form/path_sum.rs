@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! P4a: the path-sum lowering against the CPU net oracle (observation contract
 //! v2: the value or the first source-order trap). Every case runs the lowered
 //! kernel's guard, launch and publication; a fast answer must equal the
@@ -6,9 +5,9 @@
 //! and each named mutation must be caught. The CPU model re-checks every
 //! narrow operator, so an unsound licence aborts instead of agreeing.
 
-use crate::law_programs::{L9_PATHSUM, L9_TAIL, L10_RANGE};
-use crate::net_normal_form_laws::Rng;
-use crate::support;
+use crate::normal_form::law_programs::{L9_PATHSUM, L9_TAIL, L10_RANGE};
+use crate::normal_form::net_normal_form_laws::Rng;
+use crate::normal_form::support;
 
 use std::collections::BTreeMap;
 

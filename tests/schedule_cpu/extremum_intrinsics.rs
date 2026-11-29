@@ -15,7 +15,7 @@ use invar::{
     schedule::{self, Fault, Hooks},
 };
 
-use crate::split_mix::Rng;
+use crate::schedule_cpu::split_mix::Rng;
 
 const FUEL: u64 = 10_000_000;
 const WORKERS: [usize; 5] = [1, 2, 7, 16, 64];

@@ -1,5 +1,4 @@
 //! Issue label GNET-10.
-#![forbid(unsafe_code)]
 
 use invar::{
     eval::Value,

@@ -1,5 +1,4 @@
 //! Issue #4 (M4-04).
-#![forbid(unsafe_code)]
 use invar::compaction_source::{self, Budget, Contract, Descriptor, Error, Predicate};
 use invar::{check, front, general_net, loops, mir, typed_net};
 use invar::{eval, mir_eval};

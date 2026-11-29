@@ -1,7 +1,6 @@
 //! Issue label GNET-04.
-#![forbid(unsafe_code)]
 
-use crate::child_deadline;
+use crate::gnet_device_model::child_deadline;
 
 #[path = "../support/gnet_speculation.rs"]
 mod speculation;

@@ -61,13 +61,21 @@ impl CpuTools {
         self.serial += 1;
         let stdout = self.dir.join(format!("stdout-{}", self.serial));
         let stderr = self.dir.join(format!("stderr-{}", self.serial));
-        let mut cmd = Command::new("/usr/bin/setsid");
+        let tool = |name: &str| {
+            let p = format!("/usr/bin/{name}");
+            if Path::new(&p).is_file() {
+                p
+            } else {
+                name.to_owned()
+            }
+        };
+        let mut cmd = Command::new(tool("setsid"));
         cmd.arg("--wait")
             .args([
-                "/usr/bin/timeout",
-                "--signal=KILL",
-                &format!("{wall_seconds}s"),
-                "/usr/bin/prlimit",
+                tool("timeout"),
+                "--signal=KILL".into(),
+                format!("{wall_seconds}s"),
+                tool("prlimit"),
             ])
             .args([
                 format!("--as={address}"),

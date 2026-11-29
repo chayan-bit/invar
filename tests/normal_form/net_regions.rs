@@ -1,9 +1,8 @@
-#![forbid(unsafe_code)]
 //! P1a region partition: regions are cut on the verified net's compiled MIR,
 //! carry boundaries, live-ins and live-outs, effects and ownership, and
 //! `verify` rejects any partition that differs from the one re-derived.
 
-use crate::support;
+use crate::normal_form::support;
 
 use invar::general_net::regions::{self, Counting, RegionKind};
 

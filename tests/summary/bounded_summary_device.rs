@@ -1,7 +1,6 @@
 //! M4-07 device lowering and reason codes, selected by the acceptance name
 //! `bounded_summary_families`. Hardware runs are in
 //! `gpu_cuda::summary` and `gpu_metal::summary`.
-#![forbid(unsafe_code)]
 #[path = "../issue_m4_07_device/corpus.rs"]
 mod corpus;
 

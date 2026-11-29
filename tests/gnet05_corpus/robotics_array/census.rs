@@ -128,26 +128,30 @@ fn census_run<B: device_host::Backend>(
     ahead: &Ahead,
     backend: impl Fn() -> B + Sync,
 ) {
-    let rows = device::bounded_pool(&entries, crate::corpus::device_jobs(), |entry| {
-        let mut row = entry.row.clone();
-        let mut executed = 0;
-        let started = std::time::Instant::now();
-        if let Some(run) = &entry.run {
-            let key: [u8; 32] = Sha256::digest(run.plan.artifact().source()).into();
-            let compile = ahead.get(&key);
-            match compile {
-                Some(Ok(seconds)) => row["compile"] = json!({"seconds": seconds}),
-                Some(Err(class)) => row["compile"] = json!(format!("refused {class}")),
-                None => {}
+    let rows = device::bounded_pool(
+        &entries,
+        crate::gnet05_corpus::corpus::device_jobs(),
+        |entry| {
+            let mut row = entry.row.clone();
+            let mut executed = 0;
+            let started = std::time::Instant::now();
+            if let Some(run) = &entry.run {
+                let key: [u8; 32] = Sha256::digest(run.plan.artifact().source()).into();
+                let compile = ahead.get(&key);
+                match compile {
+                    Some(Ok(seconds)) => row["compile"] = json!({"seconds": seconds}),
+                    Some(Err(class)) => row["compile"] = json!(format!("refused {class}")),
+                    None => {}
+                }
+                if !matches!(compile, Some(Err(_))) {
+                    executed += run_capacities(label, run, &mut row, &mut || backend());
+                }
             }
-            if !matches!(compile, Some(Err(_))) {
-                executed += run_capacities(label, run, &mut row, &mut || backend());
-            }
-        }
-        row["seconds"] = json!((entry.admission + started.elapsed()).as_secs_f64());
-        println!("gnet05ra census {row}");
-        (row, executed)
-    });
+            row["seconds"] = json!((entry.admission + started.elapsed()).as_secs_f64());
+            println!("gnet05ra census {row}");
+            (row, executed)
+        },
+    );
     if let Some(path) = std::env::var_os("INVAR_GNET05_CENSUS") {
         let text: String = rows.iter().map(|(row, _)| format!("{row}\n")).collect();
         fs::write(path, text).unwrap();

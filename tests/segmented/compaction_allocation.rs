@@ -1,5 +1,4 @@
 //! Issue #4 (M4-04).
-#![forbid(unsafe_code)]
 #[path = "../support/language_limits.rs"]
 mod language_limits;
 use invar::{

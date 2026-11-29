@@ -4,10 +4,9 @@
 //! The only admitted non-agreements are classified by program property, never
 //! by file name: declared foreign host boundaries, programs that compute
 //! binary64, and the documented structural net budget.
-#![forbid(unsafe_code)]
 
-use crate::agree;
-use crate::corpus;
+use crate::gnet_net::agree;
+use crate::gnet_net::corpus;
 
 use agree::same;
 use corpus::runnable_corpus;

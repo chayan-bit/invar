@@ -1,7 +1,6 @@
 //! Issue label GNET-05.
-#![forbid(unsafe_code)]
 
-use crate::{child_deadline, gnet_words};
+use crate::gnet_provenance::{child_deadline, gnet_words};
 
 use invar::{
     eval,

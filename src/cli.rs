@@ -8,6 +8,7 @@ pub(crate) fn usage() -> i32 {
     2
 }
 
+#[cfg(feature = "system")]
 pub(crate) fn source_directory(path: &OsString) -> &std::path::Path {
     std::path::Path::new(path)
         .parent()

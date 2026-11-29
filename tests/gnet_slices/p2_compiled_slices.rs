@@ -1,7 +1,5 @@
-#![forbid(unsafe_code)]
-
-use crate::nf;
-use crate::support;
+use crate::gnet_slices::nf;
+use crate::gnet_slices::support;
 
 use invar::{
     eval::Value,

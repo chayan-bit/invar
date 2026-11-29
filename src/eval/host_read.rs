@@ -563,7 +563,6 @@ fn observe_on_stack(
     if inject == Inject::PanicAfterCopyIn {
         panic!("injected panic after copy-in");
     }
-    let live = plan.live_elements;
     let mut evaluator = Evaluator {
         program,
         types: program.types_for(name),
@@ -571,8 +570,9 @@ fn observe_on_stack(
         steps_used: 0,
         call_depth: 0,
         trace: Vec::new(),
-        live_elements: live,
+        live_elements: plan.live_elements,
         pending_result_error: None,
+        int_cache: super::FastMap::default(),
     };
     let mut result = evaluator.call_user(name, values);
     if inject == Inject::PanicAfterEval {

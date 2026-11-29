@@ -1,7 +1,6 @@
 //! Compiled-ahead Metal container: every field a production load relies on is
 //! validated as untrusted input, and a container is matched to its program
 //! with typed refusals. Runs everywhere; no GPU or Metal Toolchain needed.
-#![forbid(unsafe_code)]
 
 use invar::{
     admission, check, front,

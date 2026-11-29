@@ -1,11 +1,10 @@
-#![forbid(unsafe_code)]
 //! P1 soundness: randomized differential tests of the law executor against the
 //! CPU net oracle under observation contract v2 (value or first source-order
 //! trap, plus committed `mut` arrays), at least 3,000 cases per v0.1 law
 //! including trapping cases, and one mutation per law that must be caught.
 
-use crate::law_programs::*;
-use crate::support;
+use crate::normal_form::law_programs::*;
+use crate::normal_form::support;
 
 use invar::{
     eval::{self, EvalError},
@@ -25,7 +24,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 mod cases;
 
-pub use crate::split_mix::Rng;
+pub use crate::normal_form::split_mix::Rng;
 
 impl Rng {
     pub fn below(&mut self, n: u64) -> u64 {

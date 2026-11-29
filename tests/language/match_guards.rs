@@ -1,8 +1,8 @@
 //! Issue #260: match guards and let-else. A guard is tried in arm order after its
 //! pattern binds, with the ordinary trap order and fuel, and never covers its case;
 //! let-else reaches every engine as plain statements and its else block must diverge.
-use crate::loop_control::{agree, checked};
-use crate::surface_sugar::{assert_same_program_renamed, first_code};
+use crate::language::loop_control::{agree, checked};
+use crate::language::surface_sugar::{assert_same_program_renamed, first_code};
 use invar::{eval, front};
 
 const SHAPES: &str = "enum Shape { Circle(i32), Square(i32), Empty }

@@ -4,8 +4,6 @@
 //! lexicographic key `(path, segment)`: segment `s` of a node runs after its
 //! children `0 .. s` and before child `s`.
 
-use std::collections::HashMap;
-
 use super::{
     Machine, Mutation, Stop,
     interp::Frame,
@@ -29,7 +27,7 @@ pub(super) enum Outcome {
     Combine(Lin),
     /// L10: the combine expression, evaluated once the children are known.
     Deferred {
-        vars: HashMap<String, Val>,
+        vars: super::interp::Vars,
         expr: Expr,
     },
 }

@@ -1,6 +1,5 @@
 //! Issue #5 (M4-05).
-#![forbid(unsafe_code)]
-use crate::language_limits;
+use crate::indexed::language_limits;
 use invar::{
     check, eval, front, general_net, mir, mir_eval,
     scatter_proof::host::{self, Budget},

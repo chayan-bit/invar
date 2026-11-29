@@ -3,7 +3,6 @@
 //! third dimension. Every current family still requires `ContiguousU32` and
 //! one plane, so a strided buffer or a second plane is refused until a family
 //! admits it, and the admitted map's kernel is unchanged.
-#![forbid(unsafe_code)]
 
 use invar::{admission, check::check, device_ir, front::parse, mir, plan::Execution};
 use invar_device::{

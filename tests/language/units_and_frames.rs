@@ -1,7 +1,7 @@
 //! Issue label R1-01.
 use std::process::Command;
 
-use crate::engines::agree;
+use crate::language::engines::agree;
 
 #[test]
 fn units_and_frames_quantity_erasure_is_byte_identical() {

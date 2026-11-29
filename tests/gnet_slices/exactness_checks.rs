@@ -1,6 +1,6 @@
 //! P5b exactness checks: reachability, numeric helpers and returned owners against the net oracle.
 
-use crate::entry;
+use crate::gnet_slices::entry;
 
 use invar::general_net::{
     compiled::Target,

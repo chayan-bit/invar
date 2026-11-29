@@ -6,10 +6,9 @@
 //! into one program. Every program must check; the reference evaluator, the MIR
 //! evaluator and the bounded CPU net oracle must agree exactly on result, source
 //! steps and cleanup, and on every fuel prefix of a sampled subset.
-#![forbid(unsafe_code)]
 
-use crate::agree;
-use crate::generator;
+use crate::gnet_net::agree;
+use crate::gnet_net::generator;
 
 use agree::same;
 use general_net::{Limits, Net, oracle};

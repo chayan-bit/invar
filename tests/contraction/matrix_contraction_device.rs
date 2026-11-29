@@ -3,9 +3,8 @@
 //! identity and refusals are typed, and the emitted kernel text itself is
 //! executed on the host with real barriers (256 threads per group) and
 //! compared bit for bit with the independent F32Bits oracle.
-#![forbid(unsafe_code)]
 
-use crate::corpus;
+use crate::contraction::corpus;
 use invar::contraction_source;
 
 use contraction_source::{Contract, DeviceEmission, Error};
@@ -501,13 +500,13 @@ fn host_run(
         "-Wno-attributes",
         "-Wno-unknown-pragmas",
     ];
-    crate::child_deadline::cxx(&flags, &dir.join("kernel.cpp"), &exe);
+    crate::contraction::child_deadline::cxx(&flags, &dir.join("kernel.cpp"), &exe);
     let mut input = format!("{} {} {c_len} {groups}\n", a.len(), b.len());
     for w in a.iter().chain(b) {
         input.push_str(&format!("{w}\n"));
     }
     fs::write(dir.join("input"), input).unwrap();
-    let ran = crate::child_deadline::command(120)
+    let ran = crate::contraction::child_deadline::command(120)
         .arg(&exe)
         .stdin(fs::File::open(dir.join("input")).unwrap())
         .output()

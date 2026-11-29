@@ -1,5 +1,4 @@
 //! Issue #2 (M4-02).
-#![forbid(unsafe_code)]
 use invar::{
     check, eval, front,
     transpose_source::host::{self, CpuDevice, CpuWork},

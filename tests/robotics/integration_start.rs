@@ -203,7 +203,7 @@ fn integration_start_resolves_product_robot_dof() {
         ])
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&checked);
+    crate::robotics::child_deadline::assert_success(&checked);
     for (robot, count) in [
         ("menagerie::franka_emika_panda", 7),
         ("menagerie::universal_robots_ur5e", 6),

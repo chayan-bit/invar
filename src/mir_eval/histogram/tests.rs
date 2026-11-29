@@ -110,6 +110,7 @@ fn run(
         live_elements: a.len() + if alias { 0 } else { ix.len() },
         used_overrides: 0,
         published: Vec::new(),
+        compiled: Default::default(),
     };
     let result = if fuel == 0 {
         Err(tool("INVALID_FUEL", "fuel must be positive"))

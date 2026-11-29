@@ -3,7 +3,9 @@
 //! flags and term count of the per-term deposit, and every worker count must
 //! return the bits of an oracle that does not use the accumulator: inputs that
 //! cancel by construction around a short tail rounded by the BigInt reference.
-use crate::fsum_cases_support::{CANONICAL_NAN, INF, NEG, Rng, adversarial_vectors};
+use crate::fsum_math_sort_spatial::fsum_cases_support::{
+    CANONICAL_NAN, INF, NEG, Rng, adversarial_vectors,
+};
 use invar::{
     front::Span,
     fsum::{self, Exact, Kind},

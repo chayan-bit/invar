@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! One source run publishing reached transpose and stencil loops through a
 //! single runtime quarantine. Every run is compared with the independent AST
 //! evaluator; combined runs must also equal the two standalone runs.

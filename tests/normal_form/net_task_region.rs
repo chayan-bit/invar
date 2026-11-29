@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! P4b soundness: the residual fork-join task region T against the CPU net
 //! oracle (observation contract v2: value or first source-order trap; the
 //! 64-frame depth limit as the oracle's `CALL_DEPTH_LIMIT` tool failure).
@@ -12,7 +11,7 @@
 //! at `origin/feat/v01-gnet-05-robotics` 005e145f, with the GNET-05 v2
 //! manifest inputs below), plus generated trap-heavy fork-join programs.
 
-use crate::task_model as support;
+use crate::normal_form::task_model as support;
 
 use invar::general_net::task::{self, Mutation, Refusal, Schedule};
 use support::{

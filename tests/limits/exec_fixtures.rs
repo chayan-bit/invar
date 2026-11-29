@@ -1,5 +1,4 @@
 #![cfg(unix)]
-#![forbid(unsafe_code)]
 #[path = "../support/executable.rs"]
 mod executable;
 

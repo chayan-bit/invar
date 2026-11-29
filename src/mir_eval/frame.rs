@@ -40,13 +40,56 @@ pub(super) fn park<P>(slot: &RefCell<Option<P>>, pending: P) {
     }
 }
 
+/// Multiply-rotate hash (FxHash) for verified MIR/eval local names.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NameHasher(u64);
+
+impl std::hash::Hasher for NameHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, byte: u8) {
+        self.write_u64(u64::from(byte));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, word: u32) {
+        self.write_u64(u64::from(word));
+    }
+
+    #[inline]
+    fn write_usize(&mut self, word: usize) {
+        self.write_u64(word as u64);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+pub(super) type Slots = HashMap<String, Slot, std::hash::BuildHasherDefault<NameHasher>>;
+
 #[derive(Default)]
 pub(super) struct Frame {
-    pub(super) slots: HashMap<String, Slot>,
-    pub(super) values: HashMap<ValueId, Value>,
+    pub(super) slots: Slots,
+    pub(super) values: Vec<Option<Value>>,
 }
 
 impl Frame {
+    #[cfg(test)]
     pub(super) fn new(function: &Function, args: Vec<Value>) -> Self {
         let slots = function
             .params
@@ -64,15 +107,28 @@ impl Frame {
             .collect();
         Self {
             slots,
-            values: HashMap::new(),
+            values: Vec::new(),
         }
     }
 
     pub(super) fn value(&self, id: ValueId) -> Result<Value, EvalError> {
         self.values
-            .get(&id)
+            .get(id)
+            .and_then(Option::as_ref)
             .map(copied)
             .ok_or_else(|| tool("MIR_VALUE", "missing verified MIR value"))
+    }
+
+    pub(super) fn define(&mut self, id: ValueId, value: Value) -> Result<(), EvalError> {
+        if id >= self.values.len() {
+            let len = id
+                .checked_add(1)
+                .filter(|&len| self.values.try_reserve(len - self.values.len()).is_ok())
+                .ok_or_else(|| tool("RESOURCE_LIMIT", "MIR value table allocation failed"))?;
+            self.values.resize_with(len, || None);
+        }
+        self.values[id] = Some(value);
+        Ok(())
     }
 
     pub(super) fn slot(&self, name: &str) -> Result<&Value, EvalError> {

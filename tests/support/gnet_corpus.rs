@@ -1,6 +1,6 @@
 //! Runnable source corpus shared by the GNET-02 corpus and native validations.
 
-use crate::corpus_sample::walk;
+use super::corpus_sample::walk;
 use invar::{check, front};
 use std::path::Path;
 

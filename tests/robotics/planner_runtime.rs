@@ -93,7 +93,7 @@ int probe_shutdown(void **context) {{ free(*context); *context = NULL; return 0;
         .arg(&path)
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&output);
+    crate::robotics::child_deadline::assert_success(&output);
     (root, path)
 }
 

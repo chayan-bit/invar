@@ -1,7 +1,6 @@
 //! Issue label GNET-10.
-#![forbid(unsafe_code)]
 
-use crate::{child_deadline, gnet_words};
+use crate::gnet_numeric_host::{child_deadline, gnet_words};
 
 use invar::{
     check, eval, front,

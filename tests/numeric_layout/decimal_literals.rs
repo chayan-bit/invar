@@ -1,5 +1,4 @@
 //! Issue #1 (M4-01).
-#![forbid(unsafe_code)]
 
 use invar::numeric_contract::{DecimalError, F32Bits};
 use num_bigint::BigInt;

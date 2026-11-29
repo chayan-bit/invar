@@ -1,5 +1,4 @@
 //! Issue #1 (M4-01).
-#![forbid(unsafe_code)]
 use invar::{check, eval, front, mir, mir_eval};
 fn qualify(source: &str) {
     let checked = check::check(front::parse(source.as_bytes()).unwrap(), true).unwrap();

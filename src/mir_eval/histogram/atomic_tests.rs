@@ -28,8 +28,8 @@ fn setup() -> Setup {
             owned: true,
         },
     );
-    frame.values.insert(plan.left, Value::U32(0));
-    frame.values.insert(plan.right, Value::U32(4));
+    frame.define(plan.left, Value::U32(0)).unwrap();
+    frame.define(plan.right, Value::U32(4)).unwrap();
     let ledger = Rc::new(RefCell::new(Ledger::new(
         vec![plan.clone()],
         Default::default(),
@@ -139,6 +139,7 @@ fn issue_m4_05_gather_scatter_frontier_histogram_runtime_atomic_forged_receipts_
             live_elements: 16,
             used_overrides: 0,
             published: Vec::new(),
+            compiled: Default::default(),
         };
         let error = interpreter
             .apply_histogram_override(
@@ -311,6 +312,7 @@ fn machine_diagnostics_histogram_publication_harness_faults() {
                 live_elements: 16,
                 used_overrides: usize::MAX,
                 published: Vec::new(),
+                compiled: Default::default(),
             };
             let error = interpreter
                 .apply_histogram_override(

@@ -11,12 +11,12 @@
 //! program returns; the rest of the zeroed host buffer stays zero).
 //! The entry needs host-array parameters (ABI13), so these programs run only
 //! on a stack that contains it.
+use super::super::generate::{HeldOut, hex, normalized_sha256};
 use super::arm::Arm;
 use super::check64::{lcg, rational32, stream, unit};
 use super::corpus::{self, Program};
 use super::emit::{self, Chain};
 use super::families::{self, Case};
-use crate::generate::{HeldOut, hex, normalized_sha256};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::path::Path;

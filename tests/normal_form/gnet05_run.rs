@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! P7 (#54): the GNET-05 acceptance corpus (`bench/general-net-v01/gnet05`)
 //! through `invar run`. Every program runs on every recorded input (the deep
 //! inputs in Release only, as `tests/gnet05_corpus/corpus.rs` does) through

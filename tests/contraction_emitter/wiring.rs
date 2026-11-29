@@ -4,9 +4,8 @@
 //! and the emitted kernels for every admitted device and corpus shape are the
 //! ones the fixed templates emitted (pinned digests taken from those
 //! templates before the switch). Device rows are not run here.
-#![forbid(unsafe_code)]
 
-use crate::corpus;
+use crate::contraction_emitter::corpus;
 use invar::contraction_source;
 
 use contraction_source::{Contract, DeviceEmission};

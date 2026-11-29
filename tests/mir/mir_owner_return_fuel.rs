@@ -1,5 +1,4 @@
 //! Issue label M1-01.
-#![forbid(unsafe_code)]
 
 use invar::{check, eval, front, general_net, mir, mir_eval};
 

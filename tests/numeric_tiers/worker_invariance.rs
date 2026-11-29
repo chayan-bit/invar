@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use invar::{check::check, front::parse, mir, mir_eval, schedule};
 use serde_json::{Value, json};
 
-use crate::split_mix::Rng;
+use crate::numeric_tiers::split_mix::Rng;
 
 const WORKERS: [usize; 4] = [1, 2, 7, 64];
 const FUEL: u64 = 50_000_000;

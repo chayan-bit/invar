@@ -1,6 +1,5 @@
 //! v0.2 f64math: executable f64 and invar-math-cr-v1 from ordinary source,
 //! with identical outcomes on the reference evaluator, MIR and native.
-#![forbid(unsafe_code)]
 use invar::{check, eval, front, mir, mir_eval};
 
 fn checked(source: &str) -> check::CheckedProgram {

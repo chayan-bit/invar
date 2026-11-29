@@ -1,7 +1,6 @@
 //! Compiled-ahead CUDA container: every field a production load relies on is
 //! validated as untrusted input, and an image is matched to its program and
 //! device with typed refusals. Runs everywhere; no device or NVRTC needed.
-#![forbid(unsafe_code)]
 
 use invar::general_net::{
     compiled::Target,

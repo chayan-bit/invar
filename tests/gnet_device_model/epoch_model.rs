@@ -7,7 +7,7 @@
 //! that are checked after every epoch, and the model runs under ASan and UBSan.
 //! This is never a GPU, driver, memory-model or performance claim.
 
-use crate::{child_deadline, gnet_words};
+use crate::gnet_device_model::{child_deadline, gnet_words};
 
 use invar::{
     check, eval, front,

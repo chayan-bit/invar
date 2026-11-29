@@ -6,10 +6,10 @@
 //! transform/filter/compact/neighbourhood, and a composed UR5e pipeline.
 //! A seeded shuffle holds out three programs per family under the same
 //! normalized-identity guard as the dynamic corpus.
+use super::super::generate::{HeldOut, Rng, Split, hex, normalized_sha256};
 use super::arm::Arm;
 use super::families::{self, Case};
 use super::model;
-use crate::generate::{HeldOut, Rng, Split, hex, normalized_sha256};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write;

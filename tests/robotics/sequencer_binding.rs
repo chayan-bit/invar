@@ -1,6 +1,6 @@
 //! Actual generated binding / private Rust process. CPU doubles, no ROS/cuRobo claim. Issue #29 (S1-06).
 use super::sequencer_binding_support as support;
-use crate::child_deadline;
+use crate::robotics::child_deadline;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{

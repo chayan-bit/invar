@@ -248,7 +248,7 @@ fn resume_device_model_numeric_owners_have_no_device_route() {
 #[cfg(unix)]
 #[test]
 fn resume_device_model_bounded_runner_limits_and_classifies() {
-    use crate::child_deadline;
+    use crate::gnet_device_model::child_deadline;
     use std::{path::Path, time::Duration};
     // Wall deadline: the whole process group, including a backgrounded
     // descendant, is killed and the outcome is reported as timed out.

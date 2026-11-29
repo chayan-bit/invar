@@ -127,6 +127,9 @@ fn llvm_ir_debug(
          declare void @invar_array_drop_v1(i64, i32)\n\n",
     );
     output.push_str(&float_declarations());
+    if !exporting {
+        output.push_str(fast_ir::FAST_DECLS);
+    }
     if exporting {
         output = String::from(
             "declare float @llvm.fma.f32(float, float, float)\n\
@@ -208,6 +211,7 @@ fn llvm_ir_debug(
             ir.checked_helper("invar_enter_v1");
         } else {
             ir.line("call void @invar_enter_v1()");
+            fast_ir::emit_fn_prologue(&mut ir);
         }
         if exporting {
             let slots = function.declaration_order.len() + ir.value_types.len();
@@ -263,14 +267,44 @@ fn llvm_ir_debug(
         ir.line(format!("br label %b{}", function.entry));
         for (block_id, block) in function.blocks.iter().enumerate() {
             ir.label(format!("b{block_id}"));
+            let mut pending_ticks = 0u64;
             for instruction in &block.instructions {
+                if !exporting && matches!(instruction.kind, Operation::Tick) {
+                    pending_ticks += 1;
+                    continue;
+                }
+                if !exporting && pending_ticks > 0 && !fast_ir::is_pure_no_trap(&instruction.kind) {
+                    locate(&mut ir, debug.as_mut(), scope, instruction.span);
+                    fast_ir::emit_ticks_coalesced(&mut ir, pending_ticks);
+                    pending_ticks = 0;
+                }
                 locate(&mut ir, debug.as_mut(), scope, instruction.span);
+                let sync_host = !exporting
+                    && !fast_ir::is_pure_no_trap(&instruction.kind)
+                    && !matches!(
+                        instruction.kind,
+                        Operation::Binary { .. }
+                            | Operation::Unary { .. }
+                            | Operation::Index { .. }
+                            | Operation::StoreIndex { .. }
+                            | Operation::Length(_)
+                            | Operation::ForNext(_)
+                    );
+                if sync_host {
+                    fast_ir::emit_flush_steps_to_global(&mut ir);
+                }
                 ir.operation(
                     function,
                     &instruction.kind,
                     instruction.output.as_ref().map(|(id, ty)| (*id, ty)),
                     instruction.span,
                 )?;
+                if !exporting && matches!(instruction.kind, Operation::Call { .. }) {
+                    fast_ir::emit_reload_steps_from_global(&mut ir);
+                }
+            }
+            if !exporting && pending_ticks > 0 {
+                fast_ir::emit_ticks_coalesced(&mut ir, pending_ticks);
             }
             let end = block
                 .end
@@ -306,6 +340,7 @@ fn llvm_ir_debug(
         writeln!(output,
             "define i64 @invar_entry_v1() {{\nentry:\n  %result = call i64 @invar_f{main}()\n  ret i64 %result\n}}")
             .map_err(|_| error("native IR formatting failed"))?;
+        fast_ir::emit_metadata_globals(&mut output, &names, &blobs)?;
     }
     // The code limit excludes debug metadata, so `--debug` refuses no program
     // the plain build accepts; the metadata has its own bound.

@@ -10,7 +10,7 @@
 824 src/eval/host_read.rs
 870 src/general_net/compiled/mod.rs
 1179 src/general_net/normal_form/certificate/loops.rs
-830 src/general_net/normal_form/exec/lanes.rs
+825 src/general_net/normal_form/exec/lanes.rs
 1792 src/general_net/normal_form/loops.rs
 1235 src/general_net/numeric_owned_resume_host.rs
 1007 src/general_net/oracle.rs
@@ -18,9 +18,8 @@
 1006 src/general_net/path_sum/emit.rs
 810 src/general_net/path_sum/range.rs
 913 src/histogram_source/bounded.rs
-989 src/main.rs
-1033 src/mir_eval/bulk.rs
-818 src/mir_eval/region/tests.rs
+1023 src/mir_eval/bulk.rs
+806 src/mir_eval/region/tests.rs
 897 src/placement/calibration.rs
 839 src/summary_source.rs
 1157 src/system/ros2.rs
@@ -28,7 +27,7 @@
 930 tests/fsum_math_sort_spatial/placement.rs
 831 tests/robotics/sequencer_binding.rs
 849 tests/schedule_tuning.rs
-1156 tests/spec_examples.rs
+1155 tests/spec_examples.rs
 806 tests/summary/summary_source.rs
 831 tests/support/gnet_device.rs
 873 tests/transpose_stencil/stencil_source.rs

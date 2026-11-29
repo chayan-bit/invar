@@ -1,9 +1,8 @@
-#![forbid(unsafe_code)]
 //! The Lemma B residue ring (L4/L5 `s = (a s + b) % P` on checked
 //! integers) must agree with the reference on seeds outside `[0, P)` and on
 //! coefficients whose product overflows, where `a s + b` itself traps.
 
-use crate::support;
+use crate::normal_form::support;
 
 use invar::{
     eval::{self, EvalError, TrapCategory},

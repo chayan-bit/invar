@@ -7,16 +7,15 @@
 //! reason), that held-out programs cannot reach a tuning path, and that
 //! compiler decisions do not depend on names, source hashes or benchmark IDs.
 //! Regenerate the files with `INVAR_GNET05_WRITE=1`.
-#![forbid(unsafe_code)]
 
-use crate::agree;
+use crate::gnet05_corpus::agree;
 #[cfg(feature = "cuda")]
-use crate::aot;
+use crate::gnet05_corpus::aot;
 #[cfg(any(feature = "metal", feature = "cuda"))]
-use crate::device;
-use crate::generate;
-use crate::guard;
-use crate::parallel;
+use crate::gnet05_corpus::device;
+use crate::gnet05_corpus::generate;
+use crate::gnet05_corpus::guard;
+use crate::gnet05_corpus::parallel;
 
 use generate::{HeldOut, Program, Split};
 use guard::{RENAME_PREFIX, recommented, renamed, walk, without_spans};
@@ -524,7 +523,7 @@ fn corpus_compiler_sources_never_name_the_corpus() {
     // The robotics corpus is held to the same rule.
     forbidden.extend(["gnet05r", "robotics/programs", "gnet05-robotics"].map(String::from));
     forbidden.extend(
-        crate::robotics::corpus::generate(repo)
+        crate::gnet05_corpus::robotics::corpus::generate(repo)
             .into_iter()
             .map(|p| p.id),
     );

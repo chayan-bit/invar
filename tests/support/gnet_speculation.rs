@@ -1,7 +1,7 @@
 //! Shared by the GNET-04 CPU (ABI4) and device-group model (ABI5) speculation
 //! tests: the source net, limits, driver invocation and the oracle comparison
 //! of the 9-word header, event trace and cleanup trace.
-use crate::gnet_words;
+use super::super::gnet_words;
 use invar::general_net::{self, Net, compiled, oracle};
 use invar::{check, eval, front};
 use std::process::Command;
@@ -62,7 +62,7 @@ pub fn run(
         .args(words)
         .output()
         .unwrap();
-    crate::child_deadline::assert_success(&output);
+    super::super::child_deadline::assert_success(&output);
     String::from_utf8(output.stdout)
         .unwrap()
         .split_whitespace()

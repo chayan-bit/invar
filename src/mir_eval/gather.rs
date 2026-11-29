@@ -198,8 +198,8 @@ mod tests {
                     owned: true,
                 },
             );
-            frame.values.insert(left, Value::U32(0));
-            frame.values.insert(right, Value::U32(3));
+            frame.define(left, Value::U32(0)).unwrap();
+            frame.define(right, Value::U32(3)).unwrap();
             let live = super::super::bulk::live_loop(
                 function,
                 head,
@@ -258,6 +258,7 @@ mod tests {
                 live_elements: 9,
                 used_overrides: 0,
                 published: Vec::new(),
+                compiled: Default::default(),
             };
             let error = interpreter
                 .apply_gather_override(function, head, condition, &mut frame, &completion)
@@ -341,8 +342,8 @@ mod tests {
                     owned: true,
                 },
             );
-            frame.values.insert(left, Value::U32(0));
-            frame.values.insert(right, Value::U32(3));
+            frame.define(left, Value::U32(0)).unwrap();
+            frame.define(right, Value::U32(3)).unwrap();
             let live = super::super::bulk::live_loop(
                 function,
                 head,
@@ -394,6 +395,7 @@ mod tests {
                     live_elements: 9,
                     used_overrides: overrides,
                     published: Vec::new(),
+                    compiled: Default::default(),
                 };
                 let error = interpreter
                     .apply_gather_override(function, head, condition, &mut frame, &completion)
