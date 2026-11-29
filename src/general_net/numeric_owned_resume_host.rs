@@ -177,7 +177,7 @@ fn wrapper(
         .ok_or(Error::Limit)?
         .task_bytes();
     let text = format!(
-        r#"#ifndef INVAR_ABI11_PCH
+        r#"#ifndef InvarAbi11Pch
 #include <climits>
 #include <cstddef>
 #include <cstring>

@@ -301,7 +301,7 @@ pub(super) fn compile_abi11(
         "abi11-host",
         compiler,
         options,
-        Some(("INVAR_ABI11_PCH", ABI11_PCH)),
+        Some(("InvarAbi11Pch", ABI11_PCH)),
         source_path,
         code_bytes,
         library,

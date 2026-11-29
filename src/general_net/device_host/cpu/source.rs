@@ -15,7 +15,7 @@ pub(super) const PCH_PRELUDE: &str = r#"
 pub(super) fn emit(artifact: &compiled::Artifact, symbol: &str) -> Result<String, String> {
     let mut shim = String::from(
         r#"
-#ifndef INVAR_CPU_MODEL_PCH
+#ifndef InvarCpuModelPch
 #include <barrier>
 #include <thread>
 #include <vector>

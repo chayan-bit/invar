@@ -105,7 +105,7 @@ impl CpuModel {
                 &self.compiler,
                 &stamp,
                 FLAGS,
-                "INVAR_CPU_MODEL_PCH",
+                "InvarCpuModelPch",
                 source::PCH_PRELUDE,
             )
         {

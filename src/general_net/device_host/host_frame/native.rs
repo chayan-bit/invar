@@ -64,7 +64,7 @@ impl Native {
         let auxiliary = if capsule { "gnet_w" } else { "gnet_u" };
         let code = format!(
             r#"
-#ifndef INVAR_HOST_FRAME_PCH
+#ifndef InvarHostFramePch
 #include <array>
 #include <vector>
 #include <cstring>
@@ -131,7 +131,7 @@ extern "C" __attribute__((visibility("default"))) unsigned {symbol}(unsigned cmd
             "host-frame",
             &compiler,
             HF_FLAGS,
-            Some(("INVAR_HOST_FRAME_PCH", HF_PRELUDE)),
+            Some(("InvarHostFramePch", HF_PRELUDE)),
             &source,
             code.as_bytes(),
             &library,
